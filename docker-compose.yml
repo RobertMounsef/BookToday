@@ -8,7 +8,9 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB}
     ports:
-      - '5432:5432'
+      # 5433 on the host, so this does not collide with a Postgres already using 5432.
+      # The API container still connects to hostname db on port 5432.
+      - '5433:5432'
     volumes:
       - booktoday-pg:/var/lib/postgresql/data
     healthcheck:

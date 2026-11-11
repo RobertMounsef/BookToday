@@ -4,7 +4,7 @@ import { loadConfig } from '../src/config';
 const baseEnv = {
   PORT: '3000',
   NODE_ENV: 'test',
-  DATABASE_URL: 'postgres://booktoday:booktoday@localhost:5432/booktoday',
+  DATABASE_URL: 'postgres://booktoday:booktoday@localhost:5433/booktoday',
 };
 
 describe('loadConfig', () => {
