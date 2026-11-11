@@ -22,7 +22,10 @@ const TITLES: Record<number, string> = {
   400: 'Bad Request',
   401: 'Unauthorized',
   404: 'Not Found',
+  405: 'Method Not Allowed',
   409: 'Conflict',
+  413: 'Payload Too Large',
+  415: 'Unsupported Media Type',
   422: 'Unprocessable Entity',
   500: 'Internal Server Error',
 };
@@ -75,15 +78,17 @@ function codeFor(err: unknown, status: number): ProblemCode {
   if (isRecord(err) && isProblemCode(err.code)) {
     return err.code;
   }
+  if (status >= 500) {
+    return 'internal_error';
+  }
   switch (status) {
-    case 400:
-      return 'invalid_request';
     case 401:
       return 'unauthorized';
     case 404:
       return 'not_found';
     default:
-      return 'internal_error';
+      // 405, 413, and 415 are still the caller's request. internal_error is only for 5xx.
+      return 'invalid_request';
   }
 }
 

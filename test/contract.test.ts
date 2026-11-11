@@ -62,4 +62,29 @@ describe('contract enforcement', () => {
     expect(serialized).not.toContain('app.ts');
     expect(response.body.stack).toBeUndefined();
   });
+
+  it('treats an unsupported media type as a client error', async () => {
+    const createHold = vi.fn((_req, res) => {
+      res.status(201).json({ ok: true });
+    });
+    const app = createApp({ createHold });
+
+    const response = await request(app)
+      .post('/v1/holds')
+      .set('Content-Type', 'text/plain')
+      .set('Idempotency-Key', 'hold-3')
+      .send('not-json');
+
+    expect(response.status).toBe(415);
+    expect(response.headers['content-type']).toMatch(
+      /application\/problem\+json/,
+    );
+    expect(response.body).toMatchObject({
+      status: 415,
+      code: 'invalid_request',
+      title: 'Unsupported Media Type',
+      correlationId: 'pending',
+    });
+    expect(createHold).not.toHaveBeenCalled();
+  });
 });
