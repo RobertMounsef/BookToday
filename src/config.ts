@@ -1,6 +1,7 @@
 export type AppConfig = {
   port: number;
   nodeEnv: string;
+  databaseUrl: string;
 };
 
 // The process reads configuration only from the environment. Callers that
@@ -11,9 +12,15 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     throw new Error('PORT must be set to an integer from 1 to 65535');
   }
 
+  const databaseUrl = env.DATABASE_URL;
+  if (!databaseUrl) {
+    throw new Error('DATABASE_URL must be set');
+  }
+
   return {
     port,
     nodeEnv:
       env.NODE_ENV && env.NODE_ENV.length > 0 ? env.NODE_ENV : 'development',
+    databaseUrl,
   };
 }
