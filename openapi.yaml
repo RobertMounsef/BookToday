@@ -22,7 +22,14 @@ info:
     - `outside_working_hours` (422)
     - `service_not_offered_by_practitioner` (422)
     - `start_not_on_boundary` (422)
-    - `idempotency_key_reuse` (422) — same Idempotency-Key, different body
+    - `idempotency_key_reuse` (422) — same Idempotency-Key with a different body
+
+    A missing `Idempotency-Key` is 400 `invalid_request`, not 422. The header is required by
+    this contract, so a request without it fails OpenAPI validation before business logic.
+    422 is only for a request that is well-formed and then breaks a domain rule.
+
+    Response schemas allow additional properties, so a later field can be added without
+    breaking a client. Request schemas stay closed.
 
     A patient who asks for another patient's appointment, and a staff caller who asks
     for an appointment outside their clinic, receive `not_found` rather than 403.
@@ -268,6 +275,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Appointment'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':
@@ -326,7 +335,10 @@ components:
       name: Idempotency-Key
       in: header
       required: true
-      description: Caller-generated key. The same key and body replay the original response.
+      description: |
+        Caller-generated key. The same key and body replay the original response.
+        Omitting the header is 400 `invalid_request` because the request fails OpenAPI
+        validation. Reusing the key with a different body is 422 `idempotency_key_reuse`.
       schema:
         type: string
         minLength: 1
@@ -408,8 +420,19 @@ components:
   schemas:
     Problem:
       type: object
-      additionalProperties: false
-      description: RFC 9457 problem details, plus a stable machine-readable code and a correlation id.
+      description: |
+        RFC 9457 problem details. Extra members are allowed, including `code` and
+        `correlationId`. `code` stays a string so a new code does not change a closed enum.
+      x-error-codes:
+        - invalid_request
+        - unauthorized
+        - not_found
+        - slot_unavailable
+        - stale_appointment
+        - outside_working_hours
+        - service_not_offered_by_practitioner
+        - start_not_on_boundary
+        - idempotency_key_reuse
       required: [type, title, status, code, correlationId]
       properties:
         type:
@@ -426,16 +449,7 @@ components:
           type: string
         code:
           type: string
-          enum:
-            - invalid_request
-            - unauthorized
-            - not_found
-            - slot_unavailable
-            - stale_appointment
-            - outside_working_hours
-            - service_not_offered_by_practitioner
-            - start_not_on_boundary
-            - idempotency_key_reuse
+          description: Stable machine-readable code. Known values are listed in x-error-codes.
         correlationId:
           type: string
           description: Placeholder until correlation-id logging exists.
@@ -452,7 +466,6 @@ components:
           minLength: 1
     TokenResponse:
       type: object
-      additionalProperties: false
       required: [accessToken, tokenType, expiresIn]
       properties:
         accessToken:
@@ -466,7 +479,6 @@ components:
           description: Lifetime in seconds. Tokens last 30 minutes (1800).
     Practitioner:
       type: object
-      additionalProperties: false
       required: [id, name, clinicId]
       properties:
         id:
@@ -479,7 +491,6 @@ components:
           format: uuid
     PractitionerList:
       type: object
-      additionalProperties: false
       required: [practitioners]
       properties:
         practitioners:
@@ -488,7 +499,6 @@ components:
             $ref: '#/components/schemas/Practitioner'
     TimeSlot:
       type: object
-      additionalProperties: false
       required: [startsAt, endsAt]
       properties:
         startsAt:
@@ -499,7 +509,6 @@ components:
           format: date-time
     Availability:
       type: object
-      additionalProperties: false
       description: Derived bookable start times. This resource is read-only.
       required: [slots]
       properties:
@@ -524,7 +533,6 @@ components:
           description: Must fall on a boundary of the service duration.
     Hold:
       type: object
-      additionalProperties: false
       required:
         [id, practitionerId, serviceId, startsAt, endsAt, holdExpiresAt, state]
       properties:
@@ -560,7 +568,6 @@ components:
           format: uuid
     Appointment:
       type: object
-      additionalProperties: false
       required:
         [
           id,
