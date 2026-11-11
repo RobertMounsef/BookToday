@@ -1,0 +1,600 @@
+openapi: 3.1.0
+info:
+  title: BookToday API
+  version: 0.1.0
+  description: |
+    Hold-then-confirm appointment booking for one clinic with several practitioners.
+    A hold lasts 10 minutes. A token lasts 30 minutes and carries `sub`, `iss`, `aud`,
+    `exp`, `jti`, `role` (`patient` or `staff`), and `clinic_id`.
+
+    This contract does not yet include rate limiting, `preferredChannel`, notifications,
+    health endpoints, or reschedule.
+
+    Errors use RFC 9457 `application/problem+json`. Every error has a stable `code`
+    and a `correlationId`. The correlation id is a placeholder until request logging exists.
+
+    Stable codes:
+    - `invalid_request` (400) — the request failed OpenAPI validation and did not reach business logic
+    - `unauthorized` (401) — missing, expired, or invalid token
+    - `not_found` (404) — the resource is missing, or it exists but the caller must not see it
+    - `slot_unavailable` (409) — another client holds or has booked that time
+    - `stale_appointment` (409) — the appointment version no longer matches
+    - `outside_working_hours` (422)
+    - `service_not_offered_by_practitioner` (422)
+    - `start_not_on_boundary` (422)
+    - `idempotency_key_reuse` (422) — same Idempotency-Key, different body
+
+    A patient who asks for another patient's appointment, and a staff caller who asks
+    for an appointment outside their clinic, receive `not_found` rather than 403.
+    That stops callers from probing for valid ids.
+servers:
+  - url: /
+    description: The host the client was configured with. Paths are absolute from that host.
+tags:
+  - name: auth
+    description: Token issuance
+  - name: discovery
+    description: Public, read-only schedule lookup
+  - name: holds
+    description: Short reservations of a practitioner's time
+  - name: appointments
+    description: Confirmed bookings
+security:
+  - bearerAuth: []
+paths:
+  /v1/auth/token:
+    post:
+      operationId: createToken
+      tags: [auth]
+      summary: Issue an access token
+      description: |
+        Public. Returns an HS256 JWT valid for 30 minutes.
+        There is no signup endpoint; only seeded users can sign in.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TokenRequest'
+      responses:
+        '200':
+          description: Token issued.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenResponse'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          description: The email and password do not match a user.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              example:
+                type: about:blank
+                title: Unauthorized
+                status: 401
+                detail: Invalid email or password.
+                code: unauthorized
+                correlationId: pending
+  /v1/practitioners:
+    get:
+      operationId: listPractitioners
+      tags: [discovery]
+      summary: List practitioners who offer a service
+      description: Public. Returns practitioners at the clinic who offer the given service.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/ClinicId'
+        - $ref: '#/components/parameters/ServiceId'
+      responses:
+        '200':
+          description: Practitioners who offer the service.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PractitionerList'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+  /v1/availability:
+    get:
+      operationId: getAvailability
+      tags: [discovery]
+      summary: List bookable start times
+      description: |
+        Public and read-only. Times are derived from stored slots.
+        A booked slot is not returned. A hold that has not expired is not returned.
+        A hold whose expiry is in the past is bookable without a background sweeper.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/PractitionerId'
+        - $ref: '#/components/parameters/ServiceId'
+        - name: from
+          in: query
+          required: true
+          description: Start of the window, inclusive.
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          required: true
+          description: End of the window, exclusive.
+          schema:
+            type: string
+            format: date-time
+      responses:
+        '200':
+          description: Bookable start times in the window.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Availability'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+  /v1/holds:
+    post:
+      operationId: createHold
+      tags: [holds]
+      summary: Hold one start time for 10 minutes
+      description: |
+        Requires a bearer token and an Idempotency-Key.
+        The patient id comes from the token, not the body.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HoldRequest'
+      responses:
+        '201':
+          description: Hold created. It expires 10 minutes after it is placed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hold'
+        '200':
+          description: Idempotent replay. The same key, caller, and body return the original hold.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hold'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          description: The slot is already held or booked (`slot_unavailable`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              example:
+                type: about:blank
+                title: Conflict
+                status: 409
+                detail: That time is no longer available.
+                code: slot_unavailable
+                correlationId: pending
+        '422':
+          description: |
+            A domain rule failed, or the Idempotency-Key was reused with a different body.
+            Codes: `outside_working_hours`, `service_not_offered_by_practitioner`,
+            `start_not_on_boundary`, `idempotency_key_reuse`.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              example:
+                type: about:blank
+                title: Unprocessable Entity
+                status: 422
+                detail: The start time is outside working hours.
+                code: outside_working_hours
+                correlationId: pending
+  /v1/appointments:
+    post:
+      operationId: createAppointment
+      tags: [appointments]
+      summary: Confirm a live hold
+      description: |
+        Requires a bearer token and an Idempotency-Key.
+        The hold must still be live and must belong to the caller.
+        Confirming someone else's hold does not reveal that hold.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConfirmRequest'
+      responses:
+        '201':
+          description: Appointment confirmed and the slot is booked.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Appointment'
+        '200':
+          description: Idempotent replay of the same key, caller, and body.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Appointment'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: |
+            The hold does not exist, or it belongs to another caller.
+            The response is 404 so the caller cannot tell those cases apart.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: The slot is no longer available (`slot_unavailable`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: The Idempotency-Key was reused with a different body (`idempotency_key_reuse`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /v1/appointments/{id}:
+    parameters:
+      - $ref: '#/components/parameters/AppointmentId'
+    get:
+      operationId: getAppointment
+      tags: [appointments]
+      summary: Read one appointment
+      description: |
+        A patient sees only their own appointment. Staff see only appointments in their clinic.
+        Another patient's appointment, or one outside the caller's clinic, returns 404 rather than 403
+        so callers cannot probe for valid ids.
+      responses:
+        '200':
+          description: The appointment.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Appointment'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/HiddenAppointment'
+    delete:
+      operationId: cancelAppointment
+      tags: [appointments]
+      summary: Cancel an appointment and release the time
+      description: |
+        Authorization is the same as read: a foreign appointment returns 404 rather than 403.
+        The caller sends the version they last read. If the appointment changed, the result is
+        409 `stale_appointment` and the appointment is left as it was.
+      parameters:
+        - name: version
+          in: query
+          required: true
+          description: Appointment version the client last read.
+          schema:
+            type: integer
+            minimum: 0
+      responses:
+        '200':
+          description: The appointment is cancelled and its slot is open again.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Appointment'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/HiddenAppointment'
+        '409':
+          description: The version does not match (`stale_appointment`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              example:
+                type: about:blank
+                title: Conflict
+                status: 409
+                detail: The appointment was updated by someone else.
+                code: stale_appointment
+                correlationId: pending
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: HS256 JWT from POST /v1/auth/token.
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Caller-generated key. The same key and body replay the original response.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 255
+    ClinicId:
+      name: clinicId
+      in: query
+      required: true
+      description: Clinic whose practitioners should be listed.
+      schema:
+        type: string
+        format: uuid
+    ServiceId:
+      name: serviceId
+      in: query
+      required: true
+      description: Service the practitioner must offer.
+      schema:
+        type: string
+        format: uuid
+    PractitionerId:
+      name: practitionerId
+      in: query
+      required: true
+      description: Practitioner whose bookable times are requested.
+      schema:
+        type: string
+        format: uuid
+    AppointmentId:
+      name: id
+      in: path
+      required: true
+      description: Appointment id.
+      schema:
+        type: string
+        format: uuid
+  responses:
+    InvalidRequest:
+      description: The request failed OpenAPI validation (`invalid_request`) and did not reach business logic.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: about:blank
+            title: Bad Request
+            status: 400
+            detail: Request body is not valid.
+            code: invalid_request
+            correlationId: pending
+    Unauthorized:
+      description: The token is missing, expired, or invalid (`unauthorized`).
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: about:blank
+            title: Unauthorized
+            status: 401
+            detail: A valid bearer token is required.
+            code: unauthorized
+            correlationId: pending
+    HiddenAppointment:
+      description: |
+        The appointment does not exist, belongs to another patient, or is outside the staff caller's clinic.
+        The status is 404 (`not_found`), not 403, so callers cannot probe for valid ids.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: about:blank
+            title: Not Found
+            status: 404
+            detail: Appointment not found.
+            code: not_found
+            correlationId: pending
+  schemas:
+    Problem:
+      type: object
+      additionalProperties: false
+      description: RFC 9457 problem details, plus a stable machine-readable code and a correlation id.
+      required: [type, title, status, code, correlationId]
+      properties:
+        type:
+          type: string
+          format: uri
+          description: Problem type URI. `about:blank` until a public error catalogue URL exists.
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+        instance:
+          type: string
+        code:
+          type: string
+          enum:
+            - invalid_request
+            - unauthorized
+            - not_found
+            - slot_unavailable
+            - stale_appointment
+            - outside_working_hours
+            - service_not_offered_by_practitioner
+            - start_not_on_boundary
+            - idempotency_key_reuse
+        correlationId:
+          type: string
+          description: Placeholder until correlation-id logging exists.
+    TokenRequest:
+      type: object
+      additionalProperties: false
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          minLength: 1
+    TokenResponse:
+      type: object
+      additionalProperties: false
+      required: [accessToken, tokenType, expiresIn]
+      properties:
+        accessToken:
+          type: string
+          description: HS256 JWT. Claims are sub, iss, aud, exp, jti, role, and clinic_id.
+        tokenType:
+          type: string
+          description: Always Bearer.
+        expiresIn:
+          type: integer
+          description: Lifetime in seconds. Tokens last 30 minutes (1800).
+    Practitioner:
+      type: object
+      additionalProperties: false
+      required: [id, name, clinicId]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        clinicId:
+          type: string
+          format: uuid
+    PractitionerList:
+      type: object
+      additionalProperties: false
+      required: [practitioners]
+      properties:
+        practitioners:
+          type: array
+          items:
+            $ref: '#/components/schemas/Practitioner'
+    TimeSlot:
+      type: object
+      additionalProperties: false
+      required: [startsAt, endsAt]
+      properties:
+        startsAt:
+          type: string
+          format: date-time
+        endsAt:
+          type: string
+          format: date-time
+    Availability:
+      type: object
+      additionalProperties: false
+      description: Derived bookable start times. This resource is read-only.
+      required: [slots]
+      properties:
+        slots:
+          type: array
+          items:
+            $ref: '#/components/schemas/TimeSlot'
+    HoldRequest:
+      type: object
+      additionalProperties: false
+      required: [practitionerId, serviceId, startsAt]
+      properties:
+        practitionerId:
+          type: string
+          format: uuid
+        serviceId:
+          type: string
+          format: uuid
+        startsAt:
+          type: string
+          format: date-time
+          description: Must fall on a boundary of the service duration.
+    Hold:
+      type: object
+      additionalProperties: false
+      required:
+        [id, practitionerId, serviceId, startsAt, endsAt, holdExpiresAt, state]
+      properties:
+        id:
+          type: string
+          format: uuid
+        practitionerId:
+          type: string
+          format: uuid
+        serviceId:
+          type: string
+          format: uuid
+        startsAt:
+          type: string
+          format: date-time
+        endsAt:
+          type: string
+          format: date-time
+        holdExpiresAt:
+          type: string
+          format: date-time
+          description: 10 minutes after the hold was created.
+        state:
+          type: string
+          enum: [held]
+    ConfirmRequest:
+      type: object
+      additionalProperties: false
+      required: [holdId]
+      properties:
+        holdId:
+          type: string
+          format: uuid
+    Appointment:
+      type: object
+      additionalProperties: false
+      required:
+        [
+          id,
+          patientId,
+          practitionerId,
+          serviceId,
+          startsAt,
+          endsAt,
+          state,
+          version,
+        ]
+      properties:
+        id:
+          type: string
+          format: uuid
+        patientId:
+          type: string
+          format: uuid
+        practitionerId:
+          type: string
+          format: uuid
+        serviceId:
+          type: string
+          format: uuid
+        startsAt:
+          type: string
+          format: date-time
+        endsAt:
+          type: string
+          format: date-time
+        state:
+          type: string
+          enum: [booked, cancelled]
+        version:
+          type: integer
+          minimum: 0
+          description: Send this value back when cancelling. A mismatch is 409 stale_appointment.
