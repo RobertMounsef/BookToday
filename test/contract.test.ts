@@ -1,0 +1,65 @@
+import { describe, expect, it, vi } from 'vitest';
+import request from 'supertest';
+import { createApp } from '../src/app';
+
+describe('contract enforcement', () => {
+  it('rejects a malformed hold before the handler runs', async () => {
+    const createHold = vi.fn((_req, res) => {
+      res.status(201).json({ ok: true });
+    });
+    const app = createApp({ createHold });
+
+    const response = await request(app)
+      .post('/v1/holds')
+      .set('Idempotency-Key', 'hold-1')
+      .send({ practitionerId: 'not-a-uuid' });
+
+    expect(response.status).toBe(400);
+    expect(response.headers['content-type']).toMatch(
+      /application\/problem\+json/,
+    );
+    expect(response.body).toMatchObject({
+      status: 400,
+      code: 'invalid_request',
+      correlationId: 'pending',
+    });
+    expect(response.body.stack).toBeUndefined();
+    expect(JSON.stringify(response.body)).not.toContain('node_modules');
+    expect(createHold).not.toHaveBeenCalled();
+  });
+
+  it('hides stack traces and SQL on an unexpected failure', async () => {
+    const app = createApp({
+      createHold: () => {
+        const error = new Error(
+          'SELECT password FROM users at C:\\Users\\secret\\app.ts',
+        );
+        error.stack =
+          'Error: SELECT password FROM users\n    at secret (C:\\Users\\secret\\app.ts:10:5)';
+        throw error;
+      },
+    });
+
+    const response = await request(app)
+      .post('/v1/holds')
+      .set('Idempotency-Key', 'hold-2')
+      .send({
+        practitionerId: '11111111-1111-4111-8111-111111111111',
+        serviceId: '22222222-2222-4222-8222-222222222222',
+        startsAt: '2026-11-16T14:00:00.000Z',
+      });
+
+    expect(response.status).toBe(500);
+    expect(response.body).toMatchObject({
+      status: 500,
+      code: 'internal_error',
+      detail: 'Internal server error',
+      correlationId: 'pending',
+    });
+    const serialized = JSON.stringify(response.body);
+    expect(serialized).not.toContain('SELECT');
+    expect(serialized).not.toContain('secret');
+    expect(serialized).not.toContain('app.ts');
+    expect(response.body.stack).toBeUndefined();
+  });
+});

@@ -23,6 +23,7 @@ info:
     - `service_not_offered_by_practitioner` (422)
     - `start_not_on_boundary` (422)
     - `idempotency_key_reuse` (422) — same Idempotency-Key, different body
+    - `internal_error` (500) — an unexpected failure; the response has no stack trace
 
     A patient who asks for another patient's appointment, and a staff caller who asks
     for an appointment outside their clinic, receive `not_found` rather than 403.
@@ -436,6 +437,7 @@ components:
             - service_not_offered_by_practitioner
             - start_not_on_boundary
             - idempotency_key_reuse
+            - internal_error
         correlationId:
           type: string
           description: Placeholder until correlation-id logging exists.
