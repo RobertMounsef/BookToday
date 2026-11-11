@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { seedDemoClinic, type SeedDb } from '../src/db/seed';
+import { seedDemoClinic, type SeedDb } from '../src/data/seed';
 
 describe('seedDemoClinic', () => {
   it('inserts the demo rows with conflict skips so a second run does not duplicate them', async () => {

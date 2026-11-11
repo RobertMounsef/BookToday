@@ -1,5 +1,5 @@
 import pg from 'pg';
-import { hashPassword } from '../password';
+import { hashPassword } from '../domain/password';
 import {
   DEMO_HORIZON_DAYS,
   DEMO_TIME_ZONE,

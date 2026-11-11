@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
-import { createApp } from '../src/app';
+import { DomainError } from '../src/domain/errors';
+import { createApp } from '../src/interface/app';
 
 describe('contract enforcement', () => {
   it('rejects a malformed hold before the handler runs', async () => {
@@ -86,5 +87,33 @@ describe('contract enforcement', () => {
       correlationId: 'pending',
     });
     expect(createHold).not.toHaveBeenCalled();
+  });
+
+  it('maps a domain error code to HTTP without reading the message as SQL', async () => {
+    const app = createApp({
+      createHold: () => {
+        throw new DomainError(
+          'slot_unavailable',
+          'That time is no longer available.',
+        );
+      },
+    });
+
+    const response = await request(app)
+      .post('/v1/holds')
+      .set('Idempotency-Key', 'hold-4')
+      .send({
+        practitionerId: '11111111-1111-4111-8111-111111111111',
+        serviceId: '22222222-2222-4222-8222-222222222222',
+        startsAt: '2026-11-16T14:00:00.000Z',
+      });
+
+    expect(response.status).toBe(409);
+    expect(response.body).toMatchObject({
+      status: 409,
+      code: 'slot_unavailable',
+      detail: 'That time is no longer available.',
+    });
+    expect(JSON.stringify(response.body)).not.toContain('SELECT');
   });
 });

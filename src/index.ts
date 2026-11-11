@@ -1,9 +1,11 @@
 import 'dotenv/config';
-import { createApp } from './app';
 import { loadConfig } from './config';
-import { runPendingMigrations } from './db/migrate';
-import { seedDemoClinicFromUrl } from './db/seed';
-import { pingPostgres, waitForPostgres } from './waitForPostgres';
+import { PgSlotRepository } from './data/pgSlotRepository';
+import { runPendingMigrations } from './data/migrate';
+import { seedDemoClinicFromUrl } from './data/seed';
+import { pingPostgres, waitForPostgres } from './data/waitForPostgres';
+import { HoldsService } from './domain/holds';
+import { createApp } from './interface/app';
 
 async function main(): Promise<void> {
   const config = loadConfig();
@@ -13,7 +15,9 @@ async function main(): Promise<void> {
   await runPendingMigrations(config.databaseUrl);
   await seedDemoClinicFromUrl(config.databaseUrl);
 
-  const app = createApp();
+  const app = createApp({
+    holds: new HoldsService(new PgSlotRepository(config.databaseUrl)),
+  });
   app.listen(config.port, () => {
     console.log(`BookToday API listening on port ${config.port}`);
   });

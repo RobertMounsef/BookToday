@@ -1,3 +1,5 @@
+// Requests travel interface -> domain -> data. SQL stays in this folder.
+
 import path from 'path';
 
 type PendingMigrationOptions = {

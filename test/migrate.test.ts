@@ -1,6 +1,9 @@
 import path from 'path';
 import { describe, expect, it } from 'vitest';
-import { runPendingMigrations, type MigrationRunner } from '../src/db/migrate';
+import {
+  runPendingMigrations,
+  type MigrationRunner,
+} from '../src/data/migrate';
 
 const databaseUrl = 'postgres://booktoday:secret@localhost:5432/booktoday';
 
