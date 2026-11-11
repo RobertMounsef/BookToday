@@ -10,6 +10,7 @@ COPY tsconfig.json ./
 COPY src ./src
 RUN npm run build
 COPY openapi.yaml ./
+COPY migrations ./migrations
 
 ENV NODE_ENV=production
 
