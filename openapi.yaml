@@ -23,6 +23,7 @@ info:
     - `service_not_offered_by_practitioner` (422)
     - `start_not_on_boundary` (422)
     - `idempotency_key_reuse` (422) — same Idempotency-Key with a different body
+    - `internal_error` (500) — an unexpected failure; the response has no stack trace
 
     A missing `Idempotency-Key` is 400 `invalid_request`, not 422. The header is required by
     this contract, so a request without it fails OpenAPI validation before business logic.
@@ -433,6 +434,7 @@ components:
         - service_not_offered_by_practitioner
         - start_not_on_boundary
         - idempotency_key_reuse
+        - internal_error
       required: [type, title, status, code, correlationId]
       properties:
         type:
