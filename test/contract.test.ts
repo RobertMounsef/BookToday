@@ -1,7 +1,15 @@
 import { describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import { DomainError } from '../src/domain/errors';
+import { Hs256Tokens } from '../src/domain/tokens';
 import { createApp } from '../src/interface/app';
+
+const tokens = new Hs256Tokens('local-only-demo-jwt-secret-value');
+const bearer = tokens.sign({
+  id: '11111111-1111-4111-8111-111111111111',
+  role: 'patient',
+  clinicId: '33333333-3333-4333-8333-333333333333',
+});
 
 describe('contract enforcement', () => {
   it('rejects a malformed hold before the handler runs', async () => {
@@ -31,6 +39,7 @@ describe('contract enforcement', () => {
 
   it('hides stack traces and SQL on an unexpected failure', async () => {
     const app = createApp({
+      tokens,
       createHold: () => {
         const error = new Error(
           'SELECT password FROM users at C:\\Users\\secret\\app.ts',
@@ -43,6 +52,7 @@ describe('contract enforcement', () => {
 
     const response = await request(app)
       .post('/v1/holds')
+      .set('Authorization', `Bearer ${bearer}`)
       .set('Idempotency-Key', 'hold-2')
       .send({
         practitionerId: '11111111-1111-4111-8111-111111111111',
@@ -91,6 +101,7 @@ describe('contract enforcement', () => {
 
   it('maps a domain error code to HTTP without reading the message as SQL', async () => {
     const app = createApp({
+      tokens,
       createHold: () => {
         throw new DomainError(
           'slot_unavailable',
@@ -101,6 +112,7 @@ describe('contract enforcement', () => {
 
     const response = await request(app)
       .post('/v1/holds')
+      .set('Authorization', `Bearer ${bearer}`)
       .set('Idempotency-Key', 'hold-4')
       .send({
         practitionerId: '11111111-1111-4111-8111-111111111111',

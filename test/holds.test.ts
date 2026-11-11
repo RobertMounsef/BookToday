@@ -30,8 +30,15 @@ describe('HoldsService', () => {
       },
     };
 
-    expect(() => new HoldsService(slots).createHold()).toThrow(DomainError);
-    expect(() => new HoldsService(slots).createHold()).toThrow(
+    const actor = {
+      id: 'user-1',
+      role: 'patient' as const,
+      clinicId: 'clinic-1',
+    };
+    expect(() => new HoldsService(slots).createHold(actor)).toThrow(
+      DomainError,
+    );
+    expect(() => new HoldsService(slots).createHold(actor)).toThrow(
       expect.objectContaining({ code: 'internal_error' }),
     );
   });
