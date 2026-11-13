@@ -26,6 +26,7 @@ services:
       PORT: ${PORT}
       NODE_ENV: production
       DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+      JWT_SECRET: ${JWT_SECRET}
     ports:
       - '${PORT}:${PORT}'
     depends_on:

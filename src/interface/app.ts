@@ -3,10 +3,15 @@
 import path from 'path';
 import express, { type RequestHandler } from 'express';
 import { middleware } from 'express-openapi-validator';
+import type { AuthService } from '../domain/auth';
+import { DomainError } from '../domain/errors';
 import { HoldsService } from '../domain/holds';
 import type { SlotRepository } from '../domain/slotRepository';
+import type { Hs256Tokens } from '../domain/tokens';
+import { createTokenController } from './authController';
 import { createHoldController } from './holdsController';
 import { problemErrorHandler, sendProblem } from './problem';
+import { requireActor } from './requireActor';
 
 const unconfiguredSlots: SlotRepository = {
   async findByPractitionerAndStart() {
@@ -18,6 +23,8 @@ export type AppDependencies = {
   // Lets a test prove a rejected request never reaches the hold handler.
   createHold?: RequestHandler;
   holds?: HoldsService;
+  auth?: AuthService;
+  tokens?: Hs256Tokens;
 };
 
 export function createApp(deps: AppDependencies = {}): express.Express {
@@ -30,17 +37,29 @@ export function createApp(deps: AppDependencies = {}): express.Express {
       apiSpec: path.resolve(process.cwd(), 'openapi.yaml'),
       validateRequests: true,
       validateResponses: false,
-      // The auth issue verifies the JWT. Until then, bearer auth is declared
-      // on the contract but not checked here, so a bad body is still a 400.
+      // This middleware checks the OpenAPI shape. requireActor verifies the JWT.
       validateSecurity: false,
     }),
   );
 
   const holds = deps.holds ?? new HoldsService(unconfiguredSlots);
 
+  if (deps.auth) {
+    app.post('/v1/auth/token', createTokenController(deps.auth));
+  }
+
+  const guard: RequestHandler = deps.tokens
+    ? requireActor(deps.tokens)
+    : (_req, _res, next) => {
+        next(
+          new DomainError('unauthorized', 'A valid bearer token is required.'),
+        );
+      };
+
   // The real hold rules arrive in a later issue. This route exists so the
-  // validator is in front of the handler.
-  app.post('/v1/holds', deps.createHold ?? createHoldController(holds));
+  // validator is in front of the handler. The guard runs after OpenAPI
+  // validation, so a bad body is still 400.
+  app.post('/v1/holds', guard, deps.createHold ?? createHoldController(holds));
 
   app.use((_req, res) => {
     sendProblem(res, 404, 'not_found', 'Not found');

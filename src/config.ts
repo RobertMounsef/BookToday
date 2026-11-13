@@ -2,6 +2,7 @@ export type AppConfig = {
   port: number;
   nodeEnv: string;
   databaseUrl: string;
+  jwtSecret: string;
 };
 
 // The process reads configuration only from the environment. Callers that
@@ -17,10 +18,16 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     throw new Error('DATABASE_URL must be set');
   }
 
+  const jwtSecret = env.JWT_SECRET;
+  if (!jwtSecret || jwtSecret.length < 32) {
+    throw new Error('JWT_SECRET must be set to at least 32 characters');
+  }
+
   return {
     port,
     nodeEnv:
       env.NODE_ENV && env.NODE_ENV.length > 0 ? env.NODE_ENV : 'development',
     databaseUrl,
+    jwtSecret,
   };
 }
