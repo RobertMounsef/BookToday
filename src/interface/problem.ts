@@ -1,22 +1,25 @@
+// Requests travel interface -> domain -> data. This folder turns HTTP into a domain call and a domain result back into HTTP.
+
 import type { ErrorRequestHandler, Response } from 'express';
+import { DomainError, isProblemCode, type ProblemCode } from '../domain/errors';
 
 // Replaced when correlation-id logging exists. Kept stable so clients can rely on the field.
 export const CORRELATION_ID_PLACEHOLDER = 'pending';
 
-const PROBLEM_CODES = [
-  'invalid_request',
-  'unauthorized',
-  'not_found',
-  'slot_unavailable',
-  'stale_appointment',
-  'outside_working_hours',
-  'service_not_offered_by_practitioner',
-  'start_not_on_boundary',
-  'idempotency_key_reuse',
-  'internal_error',
-] as const;
+export type { ProblemCode };
 
-export type ProblemCode = (typeof PROBLEM_CODES)[number];
+const STATUS_FOR_CODE: Record<ProblemCode, number> = {
+  invalid_request: 400,
+  unauthorized: 401,
+  not_found: 404,
+  slot_unavailable: 409,
+  stale_appointment: 409,
+  outside_working_hours: 422,
+  service_not_offered_by_practitioner: 422,
+  start_not_on_boundary: 422,
+  idempotency_key_reuse: 422,
+  internal_error: 500,
+};
 
 const TITLES: Record<number, string> = {
   400: 'Bad Request',
@@ -53,13 +56,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
 }
 
-function isProblemCode(value: unknown): value is ProblemCode {
-  return (
-    typeof value === 'string' && PROBLEM_CODES.includes(value as ProblemCode)
-  );
-}
-
 function statusOf(err: unknown): number {
+  if (err instanceof DomainError) {
+    return STATUS_FOR_CODE[err.code];
+  }
   if (
     isRecord(err) &&
     typeof err.status === 'number' &&
@@ -75,6 +75,9 @@ function statusOf(err: unknown): number {
 }
 
 function codeFor(err: unknown, status: number): ProblemCode {
+  if (err instanceof DomainError) {
+    return err.code;
+  }
   if (isRecord(err) && isProblemCode(err.code)) {
     return err.code;
   }
@@ -94,8 +97,12 @@ function codeFor(err: unknown, status: number): ProblemCode {
 
 function detailOf(err: unknown, status: number): string {
   // 500 responses stay generic so SQL text, file paths, and stack traces never leave the process.
+  // A domain code chooses the status. The message text is not parsed for SQL.
   if (status >= 500) {
     return 'Internal server error';
+  }
+  if (err instanceof DomainError) {
+    return err.message;
   }
 
   if (isRecord(err) && Array.isArray(err.errors)) {

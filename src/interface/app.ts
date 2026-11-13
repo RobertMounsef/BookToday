@@ -1,11 +1,23 @@
+// Requests travel interface -> domain -> data. This folder turns HTTP into a domain call and a domain result back into HTTP.
+
 import path from 'path';
 import express, { type RequestHandler } from 'express';
 import { middleware } from 'express-openapi-validator';
+import { HoldsService } from '../domain/holds';
+import type { SlotRepository } from '../domain/slotRepository';
+import { createHoldController } from './holdsController';
 import { problemErrorHandler, sendProblem } from './problem';
+
+const unconfiguredSlots: SlotRepository = {
+  async findByPractitionerAndStart() {
+    return null;
+  },
+};
 
 export type AppDependencies = {
   // Lets a test prove a rejected request never reaches the hold handler.
   createHold?: RequestHandler;
+  holds?: HoldsService;
 };
 
 export function createApp(deps: AppDependencies = {}): express.Express {
@@ -24,15 +36,11 @@ export function createApp(deps: AppDependencies = {}): express.Express {
     }),
   );
 
+  const holds = deps.holds ?? new HoldsService(unconfiguredSlots);
+
   // The real hold rules arrive in a later issue. This route exists so the
   // validator is in front of the handler.
-  app.post(
-    '/v1/holds',
-    deps.createHold ??
-      ((_req, _res, next) => {
-        next(new Error('POST /v1/holds is not implemented yet'));
-      }),
-  );
+  app.post('/v1/holds', deps.createHold ?? createHoldController(holds));
 
   app.use((_req, res) => {
     sendProblem(res, 404, 'not_found', 'Not found');

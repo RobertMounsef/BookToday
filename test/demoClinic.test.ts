@@ -4,7 +4,7 @@ import {
   buildSlots,
   demoWorkingHours,
   zonedTimeToUtc,
-} from '../src/db/demoClinic';
+} from '../src/data/demoClinic';
 
 const windows = demoWorkingHours().filter(
   (row) => row.practitionerId === '30000000-0000-4000-8000-000000000001',

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { waitForPostgres } from '../src/waitForPostgres';
+import { waitForPostgres } from '../src/data/waitForPostgres';
 
 describe('waitForPostgres', () => {
   it('keeps retrying until a connection is accepted', async () => {

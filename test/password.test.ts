@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { hashPassword, verifyPassword } from '../src/password';
+import { hashPassword, verifyPassword } from '../src/domain/password';
 
 describe('hashPassword', () => {
   it('stores a scrypt hash instead of the plain password', async () => {

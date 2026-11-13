@@ -1,3 +1,5 @@
+// Requests travel interface -> domain -> data. This folder does not import Express or write SQL.
+
 import { randomBytes, scrypt, timingSafeEqual } from 'crypto';
 import { promisify } from 'util';
 
