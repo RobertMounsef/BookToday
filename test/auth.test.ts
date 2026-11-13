@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import jwt from 'jsonwebtoken';
 import request from 'supertest';
-import { AuthService } from '../src/domain/auth';
+import { AuthService, DUMMY_PASSWORD_HASH } from '../src/domain/auth';
 import { hashPassword } from '../src/domain/password';
 import {
   Hs256Tokens,
@@ -134,6 +134,27 @@ describe('login', () => {
       code: 'unauthorized',
       message: 'Invalid email or password.',
     });
+  });
+
+  it('still runs the password check when the email is unknown', async () => {
+    const checkPassword = vi.fn(async () => false);
+    const users: UserRepository = {
+      async findByEmail() {
+        return null;
+      },
+    };
+    const auth = new AuthService(users, new Hs256Tokens(SECRET), checkPassword);
+
+    await expect(
+      auth.login('missing@booktoday.local', 'demo-patient'),
+    ).rejects.toMatchObject({
+      code: 'unauthorized',
+      message: 'Invalid email or password.',
+    });
+    expect(checkPassword).toHaveBeenCalledWith(
+      'demo-patient',
+      DUMMY_PASSWORD_HASH,
+    );
   });
 });
 

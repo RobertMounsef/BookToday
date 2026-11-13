@@ -11,16 +11,26 @@ export type IssuedToken = {
   expiresIn: number;
 };
 
+// A real scrypt hash of a password that is not a login. Unknown emails are
+// checked against it so both failures spend the same time in scrypt.
+export const DUMMY_PASSWORD_HASH =
+  'scrypt$fQLDCUXo3py5rFIab5qpIQ==$RTflxN8YsntXPSTpoOaIN7fX2JlmPp+zqrT9fqJOQWM=';
+
+type PasswordCheck = (password: string, stored: string) => Promise<boolean>;
+
 export class AuthService {
   constructor(
     private readonly users: UserRepository,
     private readonly tokens: Hs256Tokens,
+    private readonly checkPassword: PasswordCheck = verifyPassword,
   ) {}
 
   async login(email: string, password: string): Promise<IssuedToken> {
     const user = await this.users.findByEmail(email);
-    const matches =
-      user !== null && (await verifyPassword(password, user.passwordHash));
+    const matches = await this.checkPassword(
+      password,
+      user?.passwordHash ?? DUMMY_PASSWORD_HASH,
+    );
     if (!user || !matches) {
       throw new DomainError('unauthorized', 'Invalid email or password.');
     }
