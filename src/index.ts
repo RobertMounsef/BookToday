@@ -6,6 +6,7 @@ import { runPendingMigrations } from './data/migrate';
 import { seedDemoClinicFromUrl } from './data/seed';
 import { PgUserRepository } from './data/pgUserRepository';
 import { pingPostgres, waitForPostgres } from './data/waitForPostgres';
+import { AppointmentsService } from './domain/appointments';
 import { AuthService } from './domain/auth';
 import { DiscoveryService } from './domain/discovery';
 import { HoldsService } from './domain/holds';
@@ -21,14 +22,13 @@ async function main(): Promise<void> {
   await seedDemoClinicFromUrl(config.databaseUrl);
 
   const tokens = new Hs256Tokens(config.jwtSecret);
+  const bookings = new PgNaiveHoldRepository(config.databaseUrl);
   const app = createApp({
     discovery: new DiscoveryService(
       new PgDiscoveryRepository(config.databaseUrl),
     ),
-    holds: new HoldsService(
-      new PgNaiveHoldRepository(config.databaseUrl),
-      config.holdsLocking,
-    ),
+    holds: new HoldsService(bookings, config.holdsLocking),
+    appointments: new AppointmentsService(bookings),
     auth: new AuthService(new PgUserRepository(config.databaseUrl), tokens),
     tokens,
   });

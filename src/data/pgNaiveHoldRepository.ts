@@ -7,6 +7,7 @@ import {
   type HoldSlot,
   type NaiveHoldRepository,
 } from '../domain/naiveHolds';
+import type { Appointment, ConfirmLockResult } from '../domain/appointments';
 import type {
   HoldLockResult,
   IdempotencyClaim,
@@ -189,6 +190,121 @@ export class PgNaiveHoldRepository implements NaiveHoldRepository {
       }
       await client.query('COMMIT');
       return { kind: 'held' };
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw error;
+    } finally {
+      await client.end().catch(() => undefined);
+    }
+  }
+
+  async confirmWithLock(input: {
+    holdId: string;
+    actorId: string;
+    now: Date;
+    idempotency?: IdempotencyClaim;
+  }): Promise<ConfirmLockResult> {
+    const client = new pg.Client({ connectionString: this.databaseUrl });
+    await client.connect();
+    try {
+      await client.query('BEGIN');
+      if (input.idempotency) {
+        const existing = await client.query<{
+          request_hash: string;
+          response_body: unknown;
+        }>(
+          `SELECT request_hash, response_body
+           FROM idempotency_keys
+           WHERE idempotency_key = $1 AND endpoint = $2 AND subject = $3
+           FOR UPDATE`,
+          [
+            input.idempotency.key,
+            input.idempotency.endpoint,
+            input.idempotency.subject,
+          ],
+        );
+        const stored = existing.rows[0];
+        if (stored) {
+          await client.query('ROLLBACK');
+          if (stored.request_hash !== input.idempotency.requestHash) {
+            return { kind: 'reuse' };
+          }
+          return { kind: 'replay', body: stored.response_body };
+        }
+      }
+      const locked = await client.query<SlotRow>(
+        `SELECT id, practitioner_id, starts_at, ends_at, state,
+                service_id, held_by_user_id, hold_expires_at
+         FROM time_slots
+         WHERE id = $1
+         FOR UPDATE`,
+        [input.holdId],
+      );
+      const row = locked.rows[0];
+      if (
+        !row ||
+        row.state !== 'held' ||
+        row.held_by_user_id !== input.actorId ||
+        row.service_id === null
+      ) {
+        await client.query('ROLLBACK');
+        return { kind: 'missing' };
+      }
+      if (
+        row.hold_expires_at === null ||
+        row.hold_expires_at.getTime() <= input.now.getTime()
+      ) {
+        await client.query('ROLLBACK');
+        return { kind: 'expired' };
+      }
+      const inserted = await client.query<{ id: string; version: number }>(
+        `INSERT INTO appointments (time_slot_id, patient_id, state)
+         VALUES ($1, $2, 'booked')
+         RETURNING id, version`,
+        [row.id, input.actorId],
+      );
+      await client.query(
+        `UPDATE time_slots
+         SET state = 'booked',
+             hold_expires_at = NULL,
+             held_by_user_id = NULL,
+             version = version + 1
+         WHERE id = $1`,
+        [row.id],
+      );
+      const appointment: Appointment = {
+        id: inserted.rows[0].id,
+        patientId: input.actorId,
+        practitionerId: row.practitioner_id,
+        serviceId: row.service_id,
+        startsAt: row.starts_at,
+        endsAt: row.ends_at,
+        state: 'booked',
+        version: inserted.rows[0].version,
+      };
+      if (input.idempotency) {
+        // Same rule as holds: the key is stored in this transaction, not before
+        // or after it, so a retry cannot book a second appointment.
+        await client.query(
+          `INSERT INTO idempotency_keys (
+             idempotency_key, endpoint, subject, request_hash, response_body
+           )
+           VALUES ($1, $2, $3, $4, $5::jsonb)`,
+          [
+            input.idempotency.key,
+            input.idempotency.endpoint,
+            input.idempotency.subject,
+            input.idempotency.requestHash,
+            JSON.stringify({
+              ...appointment,
+              startsAt: appointment.startsAt.toISOString(),
+              endsAt: appointment.endsAt.toISOString(),
+            }),
+          ],
+        );
+      }
+      await client.query('COMMIT');
+      return { kind: 'confirmed', appointment };
     } catch (error) {
       await client.query('ROLLBACK').catch(() => undefined);
       throw error;
