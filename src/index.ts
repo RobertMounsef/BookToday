@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import { createApp } from './app';
 import { loadConfig } from './config';
+import { runPendingMigrations } from './db/migrate';
 import { pingPostgres, waitForPostgres } from './waitForPostgres';
 
 async function main(): Promise<void> {
@@ -8,6 +9,7 @@ async function main(): Promise<void> {
   await waitForPostgres({
     ping: () => pingPostgres(config.databaseUrl),
   });
+  await runPendingMigrations(config.databaseUrl);
 
   const app = createApp();
   app.listen(config.port, () => {
