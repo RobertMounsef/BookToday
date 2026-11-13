@@ -7,7 +7,10 @@ import {
   type HoldSlot,
   type NaiveHoldRepository,
 } from '../src/domain/naiveHolds';
-import type { HoldLockResult } from '../src/domain/protectedHolds';
+import type {
+  HoldLockResult,
+  IdempotencyClaim,
+} from '../src/domain/protectedHolds';
 import type { Schedule } from '../src/domain/scheduleRules';
 import { Hs256Tokens } from '../src/domain/tokens';
 import { createApp } from '../src/interface/app';
@@ -37,13 +40,51 @@ class MemoryHolds implements NaiveHoldRepository {
     userId: string;
     holdExpiresAt: Date;
     now: Date;
+    idempotency?: IdempotencyClaim;
   }): Promise<HoldLockResult> {
-    const slot = await this.findSlot();
+    if (input.idempotency) {
+      const saved = this.saved.get(this.identity(input.idempotency));
+      if (saved) {
+        if (saved.hash !== input.idempotency.requestHash) {
+          return { kind: 'reuse' };
+        }
+        return { kind: 'replay', body: saved.body };
+      }
+    }
+    const slot = this.storedSlot(input.slotId);
     if (!slot || !isHoldable(slot, input.now)) {
-      return 'unavailable';
+      return { kind: 'unavailable' };
     }
     await this.writeHold(input);
-    return 'held';
+    if (input.idempotency) {
+      this.saved.set(this.identity(input.idempotency), {
+        hash: input.idempotency.requestHash,
+        body: {
+          id: slot.id,
+          practitionerId: slot.practitionerId,
+          serviceId: input.serviceId,
+          startsAt: slot.startsAt.toISOString(),
+          endsAt: slot.endsAt.toISOString(),
+          holdExpiresAt: input.holdExpiresAt.toISOString(),
+          state: 'held',
+        },
+      });
+    }
+    return { kind: 'held' };
+  }
+
+  storedSlot(id: string): HoldSlot | null {
+    if (this.slot?.id === id) {
+      return this.slot;
+    }
+    if (this.extra?.id === id) {
+      return this.extra;
+    }
+    return null;
+  }
+
+  identity(claim: IdempotencyClaim): string {
+    return `${claim.endpoint}:${claim.subject}:${claim.key}`;
   }
 
   slot: HoldSlot | null = {
@@ -58,6 +99,8 @@ class MemoryHolds implements NaiveHoldRepository {
   };
   offers = true;
   writes = 0;
+  extra: HoldSlot | null = null;
+  saved = new Map<string, { hash: string; body: unknown }>();
 
   async loadSchedule(): Promise<Schedule> {
     return {
@@ -67,11 +110,14 @@ class MemoryHolds implements NaiveHoldRepository {
     };
   }
 
-  async findSlot(): Promise<HoldSlot | null> {
-    if (!this.slot) {
-      return null;
-    }
-    return { ...this.slot };
+  async findSlot(
+    _practitionerId: string,
+    startsAt: Date,
+  ): Promise<HoldSlot | null> {
+    const match = [this.slot, this.extra].find(
+      (slot) => slot?.startsAt.getTime() === startsAt.getTime(),
+    );
+    return match ? { ...match } : null;
   }
 
   async writeHold(input: {
@@ -81,13 +127,14 @@ class MemoryHolds implements NaiveHoldRepository {
     holdExpiresAt: Date;
   }): Promise<void> {
     this.writes += 1;
-    if (!this.slot) {
+    const slot = this.storedSlot(input.slotId);
+    if (!slot) {
       throw new Error('missing slot');
     }
-    this.slot.state = 'held';
-    this.slot.serviceId = input.serviceId;
-    this.slot.heldByUserId = input.userId;
-    this.slot.holdExpiresAt = input.holdExpiresAt;
+    slot.state = 'held';
+    slot.serviceId = input.serviceId;
+    slot.heldByUserId = input.userId;
+    slot.holdExpiresAt = input.holdExpiresAt;
   }
 }
 
@@ -108,8 +155,11 @@ describe('naive holds', () => {
     );
 
     const first = await holds.createHold(actor, requestBody);
-    expect(first.holdExpiresAt.getTime() - now.getTime()).toBe(HOLD_TTL_MS);
-    expect(first.state).toBe('held');
+    expect(first.hold.holdExpiresAt.getTime() - now.getTime()).toBe(
+      HOLD_TTL_MS,
+    );
+    expect(first.hold.state).toBe('held');
+    expect(first.replayed).toBe(false);
 
     await expect(holds.createHold(actor, requestBody)).rejects.toMatchObject({
       code: 'slot_unavailable',
@@ -226,6 +276,7 @@ class RacingLock extends MemoryHolds {
     userId: string;
     holdExpiresAt: Date;
     now: Date;
+    idempotency?: IdempotencyClaim;
   }): Promise<HoldLockResult> {
     const previous = this.tail;
     let release: () => void = () => {};
@@ -268,7 +319,7 @@ describe('protected holds', () => {
     const holds = new HoldsService(repo, 'protected', () => now);
 
     const renewed = await holds.createHold(actor, requestBody);
-    expect(renewed.holdExpiresAt.toISOString()).toBe(
+    expect(renewed.hold.holdExpiresAt.toISOString()).toBe(
       new Date(now.getTime() + HOLD_TTL_MS).toISOString(),
     );
 
@@ -282,5 +333,55 @@ describe('protected holds', () => {
         requestBody,
       ),
     ).rejects.toMatchObject({ code: 'slot_unavailable' });
+  });
+});
+
+describe('hold idempotency', () => {
+  const other = {
+    ...actor,
+    id: '40000000-0000-4000-8000-000000000003',
+  };
+
+  it('replays the same body and rejects a different body without a second hold', async () => {
+    const repo = new MemoryHolds();
+    const otherStart = new Date('2026-01-12T14:30:00.000Z');
+    repo.extra = {
+      id: '60000000-0000-4000-8000-000000000002',
+      practitionerId: requestBody.practitionerId,
+      startsAt: otherStart,
+      endsAt: new Date('2026-01-12T15:00:00.000Z'),
+      state: 'open',
+      serviceId: null,
+      heldByUserId: null,
+      holdExpiresAt: null,
+    };
+    const holds = new HoldsService(repo, 'protected', () => now);
+
+    const first = await holds.createHold(actor, requestBody, 'same-key');
+    const replay = await holds.createHold(actor, requestBody, 'same-key');
+
+    expect(replay.replayed).toBe(true);
+    expect(replay.hold).toMatchObject({ id: first.hold.id, state: 'held' });
+    expect(repo.writes).toBe(1);
+
+    await expect(
+      holds.createHold(
+        actor,
+        { ...requestBody, startsAt: otherStart },
+        'same-key',
+      ),
+    ).rejects.toMatchObject({ code: 'idempotency_key_reuse' });
+    expect(repo.writes).toBe(1);
+  });
+
+  it('does not replay one subject response to a different subject', async () => {
+    const repo = new MemoryHolds();
+    const holds = new HoldsService(repo, 'protected', () => now);
+
+    await holds.createHold(actor, requestBody, 'shared-key');
+    await expect(
+      holds.createHold(other, requestBody, 'shared-key'),
+    ).rejects.toMatchObject({ code: 'slot_unavailable' });
+    expect(repo.writes).toBe(1);
   });
 });

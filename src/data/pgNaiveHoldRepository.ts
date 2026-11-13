@@ -7,7 +7,10 @@ import {
   type HoldSlot,
   type NaiveHoldRepository,
 } from '../domain/naiveHolds';
-import type { HoldLockResult } from '../domain/protectedHolds';
+import type {
+  HoldLockResult,
+  IdempotencyClaim,
+} from '../domain/protectedHolds';
 import type { Schedule, WorkingWindow } from '../domain/scheduleRules';
 
 const CLINIC_TIME_ZONE = 'America/Toronto';
@@ -104,11 +107,36 @@ export class PgNaiveHoldRepository implements NaiveHoldRepository {
     userId: string;
     holdExpiresAt: Date;
     now: Date;
+    idempotency?: IdempotencyClaim;
   }): Promise<HoldLockResult> {
     const client = new pg.Client({ connectionString: this.databaseUrl });
     await client.connect();
     try {
       await client.query('BEGIN');
+      if (input.idempotency) {
+        const existing = await client.query<{
+          request_hash: string;
+          response_body: unknown;
+        }>(
+          `SELECT request_hash, response_body
+           FROM idempotency_keys
+           WHERE idempotency_key = $1 AND endpoint = $2 AND subject = $3
+           FOR UPDATE`,
+          [
+            input.idempotency.key,
+            input.idempotency.endpoint,
+            input.idempotency.subject,
+          ],
+        );
+        const stored = existing.rows[0];
+        if (stored) {
+          await client.query('ROLLBACK');
+          if (stored.request_hash !== input.idempotency.requestHash) {
+            return { kind: 'reuse' };
+          }
+          return { kind: 'replay', body: stored.response_body };
+        }
+      }
       const locked = await client.query<SlotRow>(
         `SELECT id, practitioner_id, starts_at, ends_at, state,
                 service_id, held_by_user_id, hold_expires_at
@@ -120,7 +148,7 @@ export class PgNaiveHoldRepository implements NaiveHoldRepository {
       const row = locked.rows[0];
       if (!row || !isHoldable(slotFromRow(row), input.now)) {
         await client.query('ROLLBACK');
-        return 'unavailable';
+        return { kind: 'unavailable' };
       }
       await client.query(
         `UPDATE time_slots
@@ -132,8 +160,35 @@ export class PgNaiveHoldRepository implements NaiveHoldRepository {
          WHERE id = $1`,
         [input.slotId, input.serviceId, input.userId, input.holdExpiresAt],
       );
+      if (input.idempotency) {
+        const responseBody = {
+          id: row.id,
+          practitionerId: row.practitioner_id,
+          serviceId: input.serviceId,
+          startsAt: row.starts_at,
+          endsAt: row.ends_at,
+          holdExpiresAt: input.holdExpiresAt,
+          state: 'held',
+        };
+        // The idempotency row is written in this same transaction as the hold.
+        // Writing it before the hold would replay a failed hold as success.
+        // Writing it after commit would let a retry create a second hold.
+        await client.query(
+          `INSERT INTO idempotency_keys (
+             idempotency_key, endpoint, subject, request_hash, response_body
+           )
+           VALUES ($1, $2, $3, $4, $5::jsonb)`,
+          [
+            input.idempotency.key,
+            input.idempotency.endpoint,
+            input.idempotency.subject,
+            input.idempotency.requestHash,
+            JSON.stringify(responseBody),
+          ],
+        );
+      }
       await client.query('COMMIT');
-      return 'held';
+      return { kind: 'held' };
     } catch (error) {
       await client.query('ROLLBACK').catch(() => undefined);
       throw error;

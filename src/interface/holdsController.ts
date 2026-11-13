@@ -21,12 +21,16 @@ export function createHoldController(holds: HoldsService): RequestHandler {
         serviceId?: string;
         startsAt?: string;
       };
-      const hold = await holds.createHold(actor, {
-        practitionerId: body.practitionerId ?? '',
-        serviceId: body.serviceId ?? '',
-        startsAt: new Date(body.startsAt ?? ''),
-      });
-      res.status(201).json(holdJson(hold));
+      const decision = await holds.createHold(
+        actor,
+        {
+          practitionerId: body.practitionerId ?? '',
+          serviceId: body.serviceId ?? '',
+          startsAt: new Date(body.startsAt ?? ''),
+        },
+        req.header('Idempotency-Key') ?? '',
+      );
+      res.status(decision.replayed ? 200 : 201).json(holdJson(decision.hold));
     } catch (error) {
       next(error);
     }
