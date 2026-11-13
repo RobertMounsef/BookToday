@@ -15,7 +15,8 @@
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "lint:openapi": "redocly lint openapi.yaml"
+    "lint:openapi": "redocly lint openapi.yaml",
+    "race:holds": "tsx scripts/concurrent-holds.ts"
   },
   "dependencies": {
     "dotenv": "^18.0.10",

@@ -59,7 +59,7 @@ const DETAILS: Partial<Record<ProblemCode, string>> = {
 // This yield exists only to make the race visible. It is not a lock.
 export function visibleRacePause(): Promise<void> {
   return new Promise((resolve) => {
-    setTimeout(resolve, 200);
+    setTimeout(resolve, 1000);
   });
 }
 

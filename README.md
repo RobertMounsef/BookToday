@@ -21,3 +21,16 @@ docker compose up --build
 ```
 
 `docker compose down` stops the stack. The next `docker compose up` does not need extra cleanup. The named volume keeps the database data.
+
+## Show the hold race
+
+`HOLDS_LOCKING=naive` is demo-only and unsafe. Either founder can run this from the repo root after copying `.env.example` to `.env`:
+
+```bash
+HOLDS_LOCKING=naive docker compose up --build
+npm run race:holds
+```
+
+On PowerShell, set the flag with `$env:HOLDS_LOCKING='naive'; docker compose up --build`.
+
+The script sends 50 holds at one open slot. If the API is down it exits with an error and does not count that failure as 409. The naive run's output is in `scripts/race-naive.txt`.
