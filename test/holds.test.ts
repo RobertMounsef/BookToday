@@ -1,45 +1,201 @@
 import { describe, expect, it } from 'vitest';
-import { DomainError } from '../src/domain/errors';
+import request from 'supertest';
 import { HoldsService } from '../src/domain/holds';
-import type { Slot, SlotRepository } from '../src/domain/slotRepository';
+import {
+  HOLD_TTL_MS,
+  type HoldSlot,
+  type NaiveHoldRepository,
+} from '../src/domain/naiveHolds';
+import type { Schedule } from '../src/domain/scheduleRules';
+import { Hs256Tokens } from '../src/domain/tokens';
+import { createApp } from '../src/interface/app';
 
-describe('HoldsService', () => {
-  it('loads a slot through the repository interface', async () => {
-    const slot: Slot = {
-      id: 'slot-1',
-      practitionerId: 'practitioner-1',
-      startsAt: new Date('2026-01-12T14:00:00.000Z'),
-      endsAt: new Date('2026-01-12T14:30:00.000Z'),
-      state: 'open',
-    };
-    const slots: SlotRepository = {
-      async findByPractitionerAndStart() {
-        return slot;
-      },
-    };
+const now = new Date('2026-01-12T15:00:00.000Z');
+const startsAt = new Date('2026-01-12T14:00:00.000Z');
+const actor = {
+  id: '40000000-0000-4000-8000-000000000002',
+  role: 'patient' as const,
+  clinicId: '10000000-0000-4000-8000-000000000001',
+};
 
-    await expect(
-      new HoldsService(slots).findSlot(slot.practitionerId, slot.startsAt),
-    ).resolves.toBe(slot);
+const schedule: Schedule = {
+  offersService: true,
+  timeZone: 'America/Toronto',
+  durationMinutes: 30,
+  windows: [
+    { dayOfWeek: 1, startMinutes: 9 * 60, endMinutes: 12 * 60 },
+    { dayOfWeek: 1, startMinutes: 13 * 60, endMinutes: 17 * 60 },
+  ],
+};
+
+class MemoryHolds implements NaiveHoldRepository {
+  slot: HoldSlot | null = {
+    id: '60000000-0000-4000-8000-000000000001',
+    practitionerId: '30000000-0000-4000-8000-000000000001',
+    startsAt,
+    endsAt: new Date('2026-01-12T14:30:00.000Z'),
+    state: 'open',
+    serviceId: null,
+    heldByUserId: null,
+    holdExpiresAt: null,
+  };
+  offers = true;
+  writes = 0;
+
+  async loadSchedule(): Promise<Schedule> {
+    return {
+      ...schedule,
+      offersService: this.offers,
+      windows: schedule.windows,
+    };
+  }
+
+  async findSlot(): Promise<HoldSlot | null> {
+    if (!this.slot) {
+      return null;
+    }
+    return { ...this.slot };
+  }
+
+  async writeHold(input: {
+    slotId: string;
+    serviceId: string;
+    userId: string;
+    holdExpiresAt: Date;
+  }): Promise<void> {
+    this.writes += 1;
+    if (!this.slot) {
+      throw new Error('missing slot');
+    }
+    this.slot.state = 'held';
+    this.slot.serviceId = input.serviceId;
+    this.slot.heldByUserId = input.userId;
+    this.slot.holdExpiresAt = input.holdExpiresAt;
+  }
+}
+
+const requestBody = {
+  practitionerId: '30000000-0000-4000-8000-000000000001',
+  serviceId: '20000000-0000-4000-8000-000000000001',
+  startsAt,
+};
+
+describe('naive holds', () => {
+  it('holds an open slot and rejects a second sequential hold', async () => {
+    const repo = new MemoryHolds();
+    const holds = new HoldsService(
+      repo,
+      'naive',
+      () => now,
+      async () => {},
+    );
+
+    const first = await holds.createHold(actor, requestBody);
+    expect(first.holdExpiresAt.getTime() - now.getTime()).toBe(HOLD_TTL_MS);
+    expect(first.state).toBe('held');
+
+    await expect(holds.createHold(actor, requestBody)).rejects.toMatchObject({
+      code: 'slot_unavailable',
+    });
+    expect(repo.writes).toBe(1);
   });
 
-  it('reports an unimplemented hold with a stable domain code', () => {
-    const slots: SlotRepository = {
-      async findByPractitionerAndStart() {
-        throw new Error('SELECT should not run');
+  it('lets two overlapping naive holds both succeed', async () => {
+    const repo = new MemoryHolds();
+    let entered = 0;
+    let release: () => void = () => {};
+    const bothArrived = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const holds = new HoldsService(
+      repo,
+      'naive',
+      () => now,
+      async () => {
+        entered += 1;
+        if (entered === 2) {
+          release();
+        }
+        await bothArrived;
       },
-    };
+    );
 
-    const actor = {
-      id: 'user-1',
-      role: 'patient' as const,
-      clinicId: 'clinic-1',
-    };
-    expect(() => new HoldsService(slots).createHold(actor)).toThrow(
-      DomainError,
+    const results = await Promise.all([
+      holds.createHold(actor, requestBody),
+      holds.createHold(actor, requestBody),
+    ]);
+
+    expect(results).toHaveLength(2);
+    expect(repo.writes).toBe(2);
+  });
+
+  it('returns the schedule rule codes from the domain', async () => {
+    const repo = new MemoryHolds();
+    const holds = new HoldsService(
+      repo,
+      'naive',
+      () => now,
+      async () => {},
     );
-    expect(() => new HoldsService(slots).createHold(actor)).toThrow(
-      expect.objectContaining({ code: 'internal_error' }),
-    );
+    repo.offers = false;
+
+    await expect(holds.createHold(actor, requestBody)).rejects.toMatchObject({
+      code: 'service_not_offered_by_practitioner',
+    });
+
+    repo.offers = true;
+    await expect(
+      holds.createHold(actor, {
+        ...requestBody,
+        startsAt: new Date('2026-01-12T13:00:00.000Z'),
+      }),
+    ).rejects.toMatchObject({ code: 'outside_working_hours' });
+
+    await expect(
+      holds.createHold(actor, {
+        ...requestBody,
+        startsAt: new Date('2026-01-12T14:15:00.000Z'),
+      }),
+    ).rejects.toMatchObject({ code: 'start_not_on_boundary' });
+  });
+
+  it('places a hold over HTTP and keeps a second caller out', async () => {
+    const tokens = new Hs256Tokens('local-only-demo-jwt-secret-value');
+    const bearer = tokens.sign(actor);
+    const app = createApp({
+      tokens,
+      holds: new HoldsService(
+        new MemoryHolds(),
+        'naive',
+        () => now,
+        async () => {},
+      ),
+    });
+
+    const first = await request(app)
+      .post('/v1/holds')
+      .set('Authorization', `Bearer ${bearer}`)
+      .set('Idempotency-Key', 'hold-a')
+      .send({
+        ...requestBody,
+        startsAt: startsAt.toISOString(),
+      });
+    const second = await request(app)
+      .post('/v1/holds')
+      .set('Authorization', `Bearer ${bearer}`)
+      .set('Idempotency-Key', 'hold-b')
+      .send({
+        ...requestBody,
+        startsAt: startsAt.toISOString(),
+      });
+
+    expect(first.status).toBe(201);
+    expect(first.body).toMatchObject({
+      id: '60000000-0000-4000-8000-000000000001',
+      state: 'held',
+      holdExpiresAt: new Date(now.getTime() + HOLD_TTL_MS).toISOString(),
+    });
+    expect(second.status).toBe(409);
+    expect(second.body.code).toBe('slot_unavailable');
   });
 });

@@ -1,7 +1,7 @@
 import 'dotenv/config';
 import { loadConfig } from './config';
 import { PgDiscoveryRepository } from './data/pgDiscoveryRepository';
-import { PgSlotRepository } from './data/pgSlotRepository';
+import { PgNaiveHoldRepository } from './data/pgNaiveHoldRepository';
 import { runPendingMigrations } from './data/migrate';
 import { seedDemoClinicFromUrl } from './data/seed';
 import { PgUserRepository } from './data/pgUserRepository';
@@ -25,7 +25,10 @@ async function main(): Promise<void> {
     discovery: new DiscoveryService(
       new PgDiscoveryRepository(config.databaseUrl),
     ),
-    holds: new HoldsService(new PgSlotRepository(config.databaseUrl)),
+    holds: new HoldsService(
+      new PgNaiveHoldRepository(config.databaseUrl),
+      config.holdsLocking,
+    ),
     auth: new AuthService(new PgUserRepository(config.databaseUrl), tokens),
     tokens,
   });
