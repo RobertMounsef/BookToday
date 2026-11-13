@@ -2,7 +2,12 @@
 // Demo-only and unsafe: writeHold does not take SELECT FOR UPDATE.
 
 import pg from 'pg';
-import type { HoldSlot, NaiveHoldRepository } from '../domain/naiveHolds';
+import {
+  isHoldable,
+  type HoldSlot,
+  type NaiveHoldRepository,
+} from '../domain/naiveHolds';
+import type { HoldLockResult } from '../domain/protectedHolds';
 import type { Schedule, WorkingWindow } from '../domain/scheduleRules';
 
 const CLINIC_TIME_ZONE = 'America/Toronto';
@@ -91,6 +96,50 @@ export class PgNaiveHoldRepository implements NaiveHoldRepository {
        WHERE id = $1`,
       [input.slotId, input.serviceId, input.userId, input.holdExpiresAt],
     );
+  }
+
+  async holdWithLock(input: {
+    slotId: string;
+    serviceId: string;
+    userId: string;
+    holdExpiresAt: Date;
+    now: Date;
+  }): Promise<HoldLockResult> {
+    const client = new pg.Client({ connectionString: this.databaseUrl });
+    await client.connect();
+    try {
+      await client.query('BEGIN');
+      const locked = await client.query<SlotRow>(
+        `SELECT id, practitioner_id, starts_at, ends_at, state,
+                service_id, held_by_user_id, hold_expires_at
+         FROM time_slots
+         WHERE id = $1
+         FOR UPDATE`,
+        [input.slotId],
+      );
+      const row = locked.rows[0];
+      if (!row || !isHoldable(slotFromRow(row), input.now)) {
+        await client.query('ROLLBACK');
+        return 'unavailable';
+      }
+      await client.query(
+        `UPDATE time_slots
+         SET state = 'held',
+             service_id = $2,
+             held_by_user_id = $3,
+             hold_expires_at = $4,
+             version = version + 1
+         WHERE id = $1`,
+        [input.slotId, input.serviceId, input.userId, input.holdExpiresAt],
+      );
+      await client.query('COMMIT');
+      return 'held';
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw error;
+    } finally {
+      await client.end().catch(() => undefined);
+    }
   }
 
   private async query<T extends pg.QueryResultRow>(

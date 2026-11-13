@@ -37,10 +37,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
 }
 
 function lockingMode(value: string | undefined): HoldsLocking {
-  if (value === undefined || value === '' || value === 'naive') {
+  if (value === 'naive') {
     return 'naive';
   }
-  if (value === 'protected') {
+  if (value === undefined || value === '' || value === 'protected') {
     return 'protected';
   }
   throw new Error('HOLDS_LOCKING must be naive or protected');
