@@ -2,6 +2,7 @@ import 'dotenv/config';
 import { createApp } from './app';
 import { loadConfig } from './config';
 import { runPendingMigrations } from './db/migrate';
+import { seedDemoClinicFromUrl } from './db/seed';
 import { pingPostgres, waitForPostgres } from './waitForPostgres';
 
 async function main(): Promise<void> {
@@ -10,6 +11,7 @@ async function main(): Promise<void> {
     ping: () => pingPostgres(config.databaseUrl),
   });
   await runPendingMigrations(config.databaseUrl);
+  await seedDemoClinicFromUrl(config.databaseUrl);
 
   const app = createApp();
   app.listen(config.port, () => {
