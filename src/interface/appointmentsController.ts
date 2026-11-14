@@ -32,6 +32,57 @@ export function createAppointmentController(
   };
 }
 
+export function getAppointmentController(
+  appointments: AppointmentsService,
+): RequestHandler {
+  return async (req, res, next) => {
+    const actor = res.locals.actor as Actor | undefined;
+    if (!actor) {
+      next(
+        new DomainError('unauthorized', 'A valid bearer token is required.'),
+      );
+      return;
+    }
+    try {
+      const appointment = await appointments.get(actor, pathId(req.params.id));
+      res.status(200).json(appointmentJson(appointment));
+    } catch (error) {
+      next(error);
+    }
+  };
+}
+
+export function cancelAppointmentController(
+  appointments: AppointmentsService,
+): RequestHandler {
+  return async (req, res, next) => {
+    const actor = res.locals.actor as Actor | undefined;
+    if (!actor) {
+      next(
+        new DomainError('unauthorized', 'A valid bearer token is required.'),
+      );
+      return;
+    }
+    try {
+      const appointment = await appointments.cancel(
+        actor,
+        pathId(req.params.id),
+        Number(req.query.version),
+      );
+      res.status(200).json(appointmentJson(appointment));
+    } catch (error) {
+      next(error);
+    }
+  };
+}
+
+function pathId(value: string | string[] | undefined): string {
+  if (Array.isArray(value)) {
+    return value[0] ?? '';
+  }
+  return value ?? '';
+}
+
 function appointmentJson(appointment: Appointment): {
   id: string;
   patientId: string;
@@ -39,7 +90,7 @@ function appointmentJson(appointment: Appointment): {
   serviceId: string;
   startsAt: string;
   endsAt: string;
-  state: 'booked';
+  state: 'booked' | 'cancelled';
   version: number;
 } {
   return {
