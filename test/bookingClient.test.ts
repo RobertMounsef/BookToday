@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Hs256Tokens } from '../src/domain/tokens';
 import { clinicDayRange } from '../web/src/clinicDay';
+import { formatClinicRange, formatClinicTime } from '../web/src/formatWhen';
 import { reuseOrCreate } from '../web/src/submitKey';
 import { roleOf } from '../web/src/tokenRole';
 
@@ -24,6 +25,15 @@ describe('test page helpers', () => {
       clinicId: '10000000-0000-4000-8000-000000000001',
     });
     expect(roleOf(token)).toBe('staff');
+  });
+
+  it('shows a slot as a Toronto weekday and clock time', () => {
+    expect(formatClinicTime('2026-11-16T14:00:00.000Z')).toBe(
+      'Mon, Nov 16, 9:00 AM',
+    );
+    expect(
+      formatClinicRange('2026-11-16T14:00:00.000Z', '2026-11-16T14:30:00.000Z'),
+    ).toBe('Mon, Nov 16, 9:00 AM to 9:30 AM');
   });
 
   it('uses the America/Toronto calendar day', () => {

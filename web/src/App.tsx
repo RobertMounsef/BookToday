@@ -1,6 +1,12 @@
 import { useRef, useState } from 'react';
 import { clinicDayRange } from './clinicDay';
-import { DEMO_CLINIC_ID, DEMO_LOGINS, DEMO_SERVICES } from './demoClinic';
+import { formatClinicRange, formatClinicTime } from './formatWhen';
+import {
+  DEMO_CLINIC_ID,
+  DEMO_LOGINS,
+  DEMO_SERVICES,
+  DEMO_VISIBLE_SLOTS,
+} from './demoClinic';
 import { reuseOrCreate } from './submitKey';
 import { roleOf } from './tokenRole';
 
@@ -109,7 +115,7 @@ export function App() {
     url.searchParams.set('to', to.toISOString());
     const result = await callApi(`${url.pathname}${url.search}`, token);
     const body = result.body as { slots?: Slot[] };
-    setSlots(body.slots ?? []);
+    setSlots((body.slots ?? []).slice(0, DEMO_VISIBLE_SLOTS));
   }
 
   function resetBooking() {
@@ -217,8 +223,6 @@ export function App() {
     <main>
       <h1>BookToday</h1>
       <p className="note">A test page for the booking API.</p>
-      {error ? <p className="error">{error}</p> : null}
-      {message ? <p>{message}</p> : null}
       {!token ? (
         <section>
           <button type="button" onClick={() => void login('patient')}>
@@ -266,7 +270,7 @@ export function App() {
                     resetBooking();
                   }}
                 >
-                  {slot.startsAt}
+                  {formatClinicRange(slot.startsAt, slot.endsAt)}
                 </button>
               </li>
             ))}
@@ -300,7 +304,8 @@ export function App() {
           <ul>
             {today.map((item) => (
               <li key={item.id}>
-                {item.startsAt} {item.state} version {item.version}{' '}
+                {formatClinicTime(item.startsAt)} {item.state} version{' '}
+                {item.version}{' '}
                 {item.state === 'booked' ? (
                   <button
                     type="button"
@@ -317,6 +322,8 @@ export function App() {
           ) : null}
         </section>
       ) : null}
+      {error ? <p className="error">{error}</p> : null}
+      {message ? <p>{message}</p> : null}
     </main>
   );
 }
