@@ -3,6 +3,7 @@
 
 import pg from 'pg';
 import type { HoldSlot, NaiveHoldRepository } from '../domain/naiveHolds';
+import type { HoldSession } from '../domain/protectedHolds';
 import type { Schedule, WorkingWindow } from '../domain/scheduleRules';
 
 const CLINIC_TIME_ZONE = 'America/Toronto';
@@ -91,6 +92,47 @@ export class PgNaiveHoldRepository implements NaiveHoldRepository {
        WHERE id = $1`,
       [input.slotId, input.serviceId, input.userId, input.holdExpiresAt],
     );
+  }
+
+  async transaction<T>(run: (session: HoldSession) => Promise<T>): Promise<T> {
+    const client = new pg.Client({ connectionString: this.databaseUrl });
+    await client.connect();
+    try {
+      await client.query('BEGIN');
+      const result = await run({
+        lockSlot: async (slotId) => {
+          const locked = await client.query<SlotRow>(
+            `SELECT id, practitioner_id, starts_at, ends_at, state,
+                    service_id, held_by_user_id, hold_expires_at
+             FROM time_slots
+             WHERE id = $1
+             FOR UPDATE`,
+            [slotId],
+          );
+          const row = locked.rows[0];
+          return row ? slotFromRow(row) : null;
+        },
+        writeHold: async (input) => {
+          await client.query(
+            `UPDATE time_slots
+             SET state = 'held',
+                 service_id = $2,
+                 held_by_user_id = $3,
+                 hold_expires_at = $4,
+                 version = version + 1
+             WHERE id = $1`,
+            [input.slotId, input.serviceId, input.userId, input.holdExpiresAt],
+          );
+        },
+      });
+      await client.query('COMMIT');
+      return result;
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw error;
+    } finally {
+      await client.end().catch(() => undefined);
+    }
   }
 
   private async query<T extends pg.QueryResultRow>(
