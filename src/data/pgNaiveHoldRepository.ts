@@ -1,0 +1,134 @@
+// Requests travel interface -> domain -> data. SQL stays in this folder.
+// Demo-only and unsafe: writeHold does not take SELECT FOR UPDATE.
+
+import pg from 'pg';
+import type { HoldSlot, NaiveHoldRepository } from '../domain/naiveHolds';
+import type { Schedule, WorkingWindow } from '../domain/scheduleRules';
+
+const CLINIC_TIME_ZONE = 'America/Toronto';
+
+type ScheduleRow = {
+  duration_minutes: number | null;
+};
+
+type WindowRow = {
+  day_of_week: number;
+  start_time: string;
+  end_time: string;
+};
+
+type SlotRow = {
+  id: string;
+  practitioner_id: string;
+  starts_at: Date;
+  ends_at: Date;
+  state: HoldSlot['state'];
+  service_id: string | null;
+  held_by_user_id: string | null;
+  hold_expires_at: Date | null;
+};
+
+export class PgNaiveHoldRepository implements NaiveHoldRepository {
+  constructor(private readonly databaseUrl: string) {}
+
+  async loadSchedule(
+    practitionerId: string,
+    serviceId: string,
+  ): Promise<Schedule> {
+    const service = await this.query<ScheduleRow>(
+      `SELECT s.duration_minutes
+       FROM services s
+       JOIN practitioner_services ps ON ps.service_id = s.id
+       WHERE ps.practitioner_id = $1 AND s.id = $2`,
+      [practitionerId, serviceId],
+    );
+    const windows = await this.query<WindowRow>(
+      `SELECT day_of_week, start_time::text, end_time::text
+       FROM working_hours
+       WHERE practitioner_id = $1
+       ORDER BY day_of_week, start_time`,
+      [practitionerId],
+    );
+    return {
+      offersService: service.rows.length > 0,
+      timeZone: CLINIC_TIME_ZONE,
+      durationMinutes: service.rows[0]?.duration_minutes ?? 0,
+      windows: windows.rows.map(windowFromRow),
+    };
+  }
+
+  async findSlot(
+    practitionerId: string,
+    startsAt: Date,
+  ): Promise<HoldSlot | null> {
+    const result = await this.query<SlotRow>(
+      `SELECT id, practitioner_id, starts_at, ends_at, state,
+              service_id, held_by_user_id, hold_expires_at
+       FROM time_slots
+       WHERE practitioner_id = $1 AND starts_at = $2`,
+      [practitionerId, startsAt],
+    );
+    const row = result.rows[0];
+    if (!row) {
+      return null;
+    }
+    return slotFromRow(row);
+  }
+
+  async writeHold(input: {
+    slotId: string;
+    serviceId: string;
+    userId: string;
+    holdExpiresAt: Date;
+  }): Promise<void> {
+    await this.query(
+      `UPDATE time_slots
+       SET state = 'held',
+           service_id = $2,
+           held_by_user_id = $3,
+           hold_expires_at = $4,
+           version = version + 1
+       WHERE id = $1`,
+      [input.slotId, input.serviceId, input.userId, input.holdExpiresAt],
+    );
+  }
+
+  private async query<T extends pg.QueryResultRow>(
+    sql: string,
+    params: readonly unknown[],
+  ): Promise<pg.QueryResult<T>> {
+    const client = new pg.Client({ connectionString: this.databaseUrl });
+    await client.connect();
+    try {
+      return await client.query<T>(sql, params as never[]);
+    } finally {
+      await client.end().catch(() => undefined);
+    }
+  }
+}
+
+function windowFromRow(row: WindowRow): WorkingWindow {
+  return {
+    dayOfWeek: row.day_of_week,
+    startMinutes: clockMinutes(row.start_time),
+    endMinutes: clockMinutes(row.end_time),
+  };
+}
+
+function clockMinutes(value: string): number {
+  const [hour, minute] = value.split(':');
+  return Number(hour) * 60 + Number(minute);
+}
+
+function slotFromRow(row: SlotRow): HoldSlot {
+  return {
+    id: row.id,
+    practitionerId: row.practitioner_id,
+    startsAt: row.starts_at,
+    endsAt: row.ends_at,
+    state: row.state,
+    serviceId: row.service_id,
+    heldByUserId: row.held_by_user_id,
+    holdExpiresAt: row.hold_expires_at,
+  };
+}

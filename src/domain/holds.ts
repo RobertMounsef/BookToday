@@ -2,25 +2,36 @@
 
 import type { Actor } from './actor';
 import { DomainError } from './errors';
-import type { Slot, SlotRepository } from './slotRepository';
+import {
+  createNaiveHold,
+  visibleRacePause,
+  type Hold,
+  type HoldRequest,
+  type NaiveHoldRepository,
+} from './naiveHolds';
+
+export type HoldsLocking = 'naive' | 'protected';
 
 export class HoldsService {
-  constructor(private readonly slots: SlotRepository) {}
+  constructor(
+    private readonly holds: NaiveHoldRepository,
+    private readonly locking: HoldsLocking = 'naive',
+    private readonly now: () => Date = () => new Date(),
+    private readonly pause: () => Promise<void> = visibleRacePause,
+  ) {}
 
-  findSlot(practitionerId: string, startsAt: Date): Promise<Slot | null> {
-    return this.slots.findByPractitionerAndStart(practitionerId, startsAt);
-  }
-
-  createHold(actor: Actor): never {
+  async createHold(actor: Actor, request: HoldRequest): Promise<Hold> {
     if (actor.id.length === 0) {
       throw new DomainError(
         'unauthorized',
         'A valid bearer token is required.',
       );
     }
-    throw new DomainError(
-      'internal_error',
-      'POST /v1/holds is not implemented yet',
-    );
+    if (this.locking === 'protected') {
+      throw new Error(
+        'HOLDS_LOCKING=protected is not available until the row-locked handler exists',
+      );
+    }
+    return createNaiveHold(this.holds, actor, request, this.now(), this.pause);
   }
 }
