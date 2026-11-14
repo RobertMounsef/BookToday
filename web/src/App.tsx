@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import { clinicDayRange } from './clinicDay';
+import { formatClinicRange, formatClinicTime } from './formatWhen';
 import {
   DEMO_CLINIC_ID,
   DEMO_LOGINS,
@@ -269,7 +270,7 @@ export function App() {
                     resetBooking();
                   }}
                 >
-                  {slot.startsAt}
+                  {formatClinicRange(slot.startsAt, slot.endsAt)}
                 </button>
               </li>
             ))}
@@ -303,7 +304,8 @@ export function App() {
           <ul>
             {today.map((item) => (
               <li key={item.id}>
-                {item.startsAt} {item.state} version {item.version}{' '}
+                {formatClinicTime(item.startsAt)} {item.state} version{' '}
+                {item.version}{' '}
                 {item.state === 'booked' ? (
                   <button
                     type="button"
