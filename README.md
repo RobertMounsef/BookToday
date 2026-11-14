@@ -1,23 +1,101 @@
 # BookToday
 
-BookToday is a hold-then-confirm appointment booking API for small multi-practitioner clinics.
+BookToday is the company and the product. It is a hold-then-confirm appointment booking API for small multi-practitioner clinics.
 
 Founders: Robert Mounsef and Noah Afriat.
 
-Stack: Node.js 20, TypeScript, Express, PostgreSQL 16, Docker Compose, OpenAPI 3.1.
+Course: SOEN 387, Fall 2026, Concordia.
+
+Stack: Node.js 20, TypeScript, Express, PostgreSQL 16, Docker Compose, OpenAPI 3.1, React (test page only).
 
 Requests travel interface to domain to data. `src/interface` turns HTTP into a service call and the result back into HTTP. `src/domain` holds the rules and stable error codes and does not import Express. `src/data` holds SQL and repositories. The domain calls repository interfaces. Controllers map a domain code to an HTTP status. They do not choose a status by reading SQL text.
 
-Course: SOEN 387, Fall 2026, Concordia.
+## Features
 
-Setup and run instructions will be added with the milestone demo docs.
+- `POST /v1/auth/token` issues a 30-minute HS256 token. There is no signup.
+- Public discovery of practitioners and open times.
+- Hold, then confirm, with an Idempotency-Key. The same key and body replay. A different body is 422.
+- `HOLDS_LOCKING=naive` shows the double-book race. `protected` locks the row so one hold wins.
+- Patients read and cancel only their own appointments. Staff do that only inside their clinic. Anyone else gets 404.
+- Cancel uses the appointment version. A stale version is 409.
+- The demo clinic, users, and slots are seeded on startup.
+- A plain React page in `web` exercises the API.
 
-## Run with Docker
+## Setup
 
-Copy `.env.example` to `.env`. The database name, user, and password in that file are for local development only.
+Requires Node.js 20 or newer, npm, and Docker.
+
+```bash
+cp .env.example .env
+npm install
+```
+
+On PowerShell:
+
+```powershell
+Copy-Item .env.example .env
+npm install
+```
+
+`.env.example` is local development only. `JWT_SECRET` must be at least 32 characters. Postgres is published on host port **5433**.
+
+## Run
 
 ```bash
 docker compose up --build
 ```
 
-`docker compose down` stops the stack. The next `docker compose up` does not need extra cleanup. The named volume keeps the database data.
+Wait for `BookToday API listening on port 3000`. Startup waits for Postgres, runs pending migrations, then seeds the demo clinic. A second start does not duplicate that data.
+
+`docker compose down` stops the stack and keeps the `booktoday-pg` volume. `docker compose down -v` deletes the volume.
+
+The test page, from a second terminal:
+
+```bash
+npm install --prefix web
+npm run dev --prefix web
+```
+
+Open http://localhost:5173. The page calls the API on port 3000.
+
+Without Docker, after Postgres is already up and `DATABASE_URL` points at it:
+
+```bash
+npm run dev
+```
+
+That process also migrates and seeds.
+
+## Tests, contract, migrations, seed, concurrency
+
+```bash
+npm test
+npm run lint
+npm run build
+npm run lint:openapi
+npm run migrate
+```
+
+`npm test` is Vitest. `npm run lint:openapi` checks `openapi.yaml`. `npm run migrate` runs `node-pg-migrate up` and applies the pending SQL files in `migrations/`. `docker compose up` and `npm run dev` already migrate on their own. The seed is not a separate command: those two call it after migrations. Demo passwords are in `.env.example`.
+
+The concurrency script needs the API up and `DATABASE_URL` on port 5433:
+
+```bash
+npm run race:holds
+```
+
+`HOLDS_LOCKING` defaults to `protected`. For the unsafe race, set it and recreate the API container.
+
+Bash:
+
+```bash
+HOLDS_LOCKING=naive docker compose up --build
+```
+
+PowerShell:
+
+```powershell
+$env:HOLDS_LOCKING='naive'; docker compose up --build
+```
+
+Put `protected` back the same way before the locked run. The restart proof is `npx tsx scripts/restart-demo.ts`, described in `docs/RESTART.md`. The Monday demo script is `docs/DEMO.md`.

@@ -3,12 +3,18 @@
 import path from 'path';
 import express, { type RequestHandler } from 'express';
 import { middleware } from 'express-openapi-validator';
+import type { AppointmentsService } from '../domain/appointments';
 import type { AuthService } from '../domain/auth';
 import type { DiscoveryService } from '../domain/discovery';
 import { DomainError } from '../domain/errors';
-import { HoldsService } from '../domain/holds';
-import type { SlotRepository } from '../domain/slotRepository';
+import type { HoldsService } from '../domain/holds';
 import type { Hs256Tokens } from '../domain/tokens';
+import {
+  cancelAppointmentController,
+  createAppointmentController,
+  getAppointmentController,
+  listAppointmentsController,
+} from './appointmentsController';
 import { createTokenController } from './authController';
 import {
   createAvailabilityController,
@@ -18,16 +24,11 @@ import { createHoldController } from './holdsController';
 import { problemErrorHandler, sendProblem } from './problem';
 import { requireActor } from './requireActor';
 
-const unconfiguredSlots: SlotRepository = {
-  async findByPractitionerAndStart() {
-    return null;
-  },
-};
-
 export type AppDependencies = {
   // Lets a test prove a rejected request never reaches the hold handler.
   createHold?: RequestHandler;
   holds?: HoldsService;
+  appointments?: AppointmentsService;
   discovery?: DiscoveryService;
   auth?: AuthService;
   tokens?: Hs256Tokens;
@@ -48,8 +49,6 @@ export function createApp(deps: AppDependencies = {}): express.Express {
     }),
   );
 
-  const holds = deps.holds ?? new HoldsService(unconfiguredSlots);
-
   if (deps.auth) {
     app.post('/v1/auth/token', createTokenController(deps.auth));
   }
@@ -67,10 +66,42 @@ export function createApp(deps: AppDependencies = {}): express.Express {
         );
       };
 
-  // The real hold rules arrive in a later issue. This route exists so the
-  // validator is in front of the handler. The guard runs after OpenAPI
-  // validation, so a bad body is still 400.
-  app.post('/v1/holds', guard, deps.createHold ?? createHoldController(holds));
+  // The guard runs after OpenAPI validation, so a bad body is still 400.
+  const createHold =
+    deps.createHold ??
+    (deps.holds
+      ? createHoldController(deps.holds)
+      : (((_req, _res, next) => {
+          next(
+            new DomainError(
+              'internal_error',
+              'POST /v1/holds is not implemented yet',
+            ),
+          );
+        }) satisfies RequestHandler));
+  app.post('/v1/holds', guard, createHold);
+  if (deps.appointments) {
+    app.post(
+      '/v1/appointments',
+      guard,
+      createAppointmentController(deps.appointments),
+    );
+    app.get(
+      '/v1/appointments',
+      guard,
+      listAppointmentsController(deps.appointments),
+    );
+    app.get(
+      '/v1/appointments/:id',
+      guard,
+      getAppointmentController(deps.appointments),
+    );
+    app.delete(
+      '/v1/appointments/:id',
+      guard,
+      cancelAppointmentController(deps.appointments),
+    );
+  }
 
   app.use((_req, res) => {
     sendProblem(res, 404, 'not_found', 'Not found');

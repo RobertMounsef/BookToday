@@ -1,8 +1,11 @@
+export type HoldsLocking = 'naive' | 'protected';
+
 export type AppConfig = {
   port: number;
   nodeEnv: string;
   databaseUrl: string;
   jwtSecret: string;
+  holdsLocking: HoldsLocking;
 };
 
 // The process reads configuration only from the environment. Callers that
@@ -29,5 +32,16 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       env.NODE_ENV && env.NODE_ENV.length > 0 ? env.NODE_ENV : 'development',
     databaseUrl,
     jwtSecret,
+    holdsLocking: lockingMode(env.HOLDS_LOCKING),
   };
+}
+
+function lockingMode(value: string | undefined): HoldsLocking {
+  if (value === 'naive') {
+    return 'naive';
+  }
+  if (value === undefined || value === '' || value === 'protected') {
+    return 'protected';
+  }
+  throw new Error('HOLDS_LOCKING must be naive or protected');
 }

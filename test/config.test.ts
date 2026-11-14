@@ -15,6 +15,7 @@ describe('loadConfig', () => {
       nodeEnv: 'test',
       databaseUrl: baseEnv.DATABASE_URL,
       jwtSecret: baseEnv.JWT_SECRET,
+      holdsLocking: 'protected',
     });
   });
 
