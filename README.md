@@ -76,7 +76,7 @@ npm run lint:openapi
 npm run migrate
 ```
 
-`npm test` is Vitest. `npm run lint:openapi` checks `openapi.yaml`. `npm run migrate` applies SQL files in `migrations/` with node-pg-migrate. The seed is not a separate command: `docker compose up` and `npm run dev` call it after migrations. Demo passwords are in `.env.example`.
+`npm test` is Vitest. `npm run lint:openapi` checks `openapi.yaml`. `npm run migrate` runs `node-pg-migrate up` and applies the pending SQL files in `migrations/`. `docker compose up` and `npm run dev` already migrate on their own. The seed is not a separate command: those two call it after migrations. Demo passwords are in `.env.example`.
 
 The concurrency script needs the API up and `DATABASE_URL` on port 5433:
 

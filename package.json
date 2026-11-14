@@ -10,7 +10,7 @@
     "dev": "tsx watch src/index.ts",
     "build": "tsc",
     "start": "node dist/index.js",
-    "migrate": "node-pg-migrate --migrations-dir migrations --envPath .env",
+    "migrate": "node-pg-migrate up --migrations-dir migrations --envPath .env",
     "test": "vitest run",
     "lint": "eslint .",
     "format": "prettier --write .",

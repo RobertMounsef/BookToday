@@ -22,9 +22,10 @@ docker compose up --build
 
 Wait for `BookToday API listening on port 3000`. That start runs migrations and the seed.
 
-In a second terminal:
+In a second terminal, install the page once, then start it:
 
 ```bash
+npm install --prefix web
 npm run dev --prefix web
 ```
 
