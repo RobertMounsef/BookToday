@@ -7,11 +7,13 @@ import {
 import { HoldsService } from '../src/domain/holds';
 import type { HoldSlot } from '../src/domain/naiveHolds';
 import type {
-  ConfirmLockResult,
+  BookingSession,
   ConfirmRepository,
 } from '../src/domain/appointments';
-import type { IdempotencyClaim } from '../src/domain/protectedHolds';
-import { isHoldable } from '../src/domain/naiveHolds';
+import type {
+  HoldSession,
+  IdempotencyClaim,
+} from '../src/domain/protectedHolds';
 import type { Schedule } from '../src/domain/scheduleRules';
 import { Hs256Tokens } from '../src/domain/tokens';
 import { createApp } from '../src/interface/app';
@@ -69,75 +71,57 @@ class BookingMemory implements ConfirmRepository {
     this.slot.holdExpiresAt = input.holdExpiresAt;
   }
 
-  async holdWithLock(input: {
-    slotId: string;
-    serviceId: string;
-    userId: string;
-    holdExpiresAt: Date;
-    now: Date;
-  }): Promise<{ kind: 'held' } | { kind: 'unavailable' }> {
-    if (!isHoldable(this.slot, input.now)) {
-      return { kind: 'unavailable' };
-    }
-    await this.writeHold(input);
-    return { kind: 'held' };
+  async transaction<T>(run: (session: HoldSession) => Promise<T>): Promise<T> {
+    return run(this.session());
   }
 
-  async confirmWithLock(input: {
-    holdId: string;
-    actorId: string;
-    now: Date;
-    idempotency?: IdempotencyClaim;
-  }): Promise<ConfirmLockResult> {
-    if (input.idempotency) {
-      const saved = this.saved.get(
-        `${input.idempotency.subject}:${input.idempotency.key}`,
-      );
-      if (saved) {
-        if (saved.hash !== input.idempotency.requestHash) {
-          return { kind: 'reuse' };
+  async book<T>(run: (session: BookingSession) => Promise<T>): Promise<T> {
+    return run(this.session());
+  }
+
+  session(): BookingSession {
+    return {
+      lockIdempotency: async () => {},
+      readIdempotency: async (claim) => this.stored(claim),
+      lockSlot: async (id) => (this.slot.id === id ? { ...this.slot } : null),
+      writeHold: async (input) => {
+        await this.writeHold(input);
+      },
+      saveIdempotency: async (claim, body) => {
+        const saved = this.stored(claim);
+        if (saved) {
+          return saved;
         }
-        return { kind: 'replay', body: saved.body };
-      }
-    }
-    if (
-      this.slot.id !== input.holdId ||
-      this.slot.state !== 'held' ||
-      this.slot.heldByUserId !== input.actorId
-    ) {
-      return { kind: 'missing' };
-    }
-    if (
-      this.slot.holdExpiresAt === null ||
-      this.slot.holdExpiresAt.getTime() <= input.now.getTime()
-    ) {
-      return { kind: 'expired' };
-    }
-    this.appointments += 1;
-    const appointment = {
-      id: '70000000-0000-4000-8000-000000000001',
-      patientId: input.actorId,
-      practitionerId: this.slot.practitionerId,
-      serviceId: this.slot.serviceId ?? '',
-      startsAt: this.slot.startsAt,
-      endsAt: this.slot.endsAt,
-      state: 'booked' as const,
-      version: 0,
+        this.saved.set(this.identity(claim), {
+          hash: claim.requestHash,
+          body,
+        });
+        return null;
+      },
+      insertAppointment: async () => {
+        this.appointments += 1;
+        return {
+          id: '70000000-0000-4000-8000-000000000001',
+          version: 0,
+        };
+      },
+      markSlotBooked: async () => {
+        this.slot.state = 'booked';
+        this.slot.holdExpiresAt = null;
+        this.slot.heldByUserId = null;
+      },
     };
-    this.slot.state = 'booked';
-    this.slot.holdExpiresAt = null;
-    this.slot.heldByUserId = null;
-    if (input.idempotency) {
-      this.saved.set(`${input.idempotency.subject}:${input.idempotency.key}`, {
-        hash: input.idempotency.requestHash,
-        body: {
-          ...appointment,
-          startsAt: appointment.startsAt.toISOString(),
-          endsAt: appointment.endsAt.toISOString(),
-        },
-      });
-    }
-    return { kind: 'confirmed', appointment };
+  }
+
+  stored(
+    claim: IdempotencyClaim,
+  ): { requestHash: string; body: unknown } | null {
+    const saved = this.saved.get(this.identity(claim));
+    return saved ? { requestHash: saved.hash, body: saved.body } : null;
+  }
+
+  identity(claim: IdempotencyClaim): string {
+    return `${claim.subject}:${claim.key}`;
   }
 }
 
@@ -193,7 +177,7 @@ describe('confirm a hold', () => {
     expect(repo.appointments).toBe(0);
 
     const exploding = new BookingMemory();
-    exploding.confirmWithLock = async () => {
+    exploding.book = async () => {
       throw Object.assign(new Error('exclusion'), { code: '23P01' });
     };
     await expect(

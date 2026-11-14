@@ -2,7 +2,13 @@
 
 import type { Actor } from './actor';
 import { DomainError } from './errors';
-import { isExclusionViolation, type IdempotencyClaim } from './protectedHolds';
+import {
+  IdempotencyConflict,
+  isExclusionViolation,
+  type HoldSession,
+  type IdempotencyClaim,
+  type StoredIdempotency,
+} from './protectedHolds';
 import { hashRequestBody } from './requestHash';
 
 export const APPOINTMENT_ENDPOINT = 'POST /v1/appointments';
@@ -30,13 +36,17 @@ export type ConfirmLockResult =
   | { kind: 'missing' }
   | { kind: 'expired' };
 
+export interface BookingSession extends HoldSession {
+  insertAppointment(input: {
+    timeSlotId: string;
+    patientId: string;
+    serviceId: string;
+  }): Promise<{ id: string; version: number }>;
+  markSlotBooked(slotId: string): Promise<void>;
+}
+
 export interface ConfirmRepository {
-  confirmWithLock(input: {
-    holdId: string;
-    actorId: string;
-    now: Date;
-    idempotency?: IdempotencyClaim;
-  }): Promise<ConfirmLockResult>;
+  book<T>(run: (session: BookingSession) => Promise<T>): Promise<T>;
 }
 
 // A later issue writes the notification outbox from here.
@@ -70,13 +80,82 @@ export class AppointmentsService {
         : undefined;
     let result: ConfirmLockResult;
     try {
-      result = await this.bookings.confirmWithLock({
-        holdId,
-        actorId: actor.id,
-        now: this.now(),
-        idempotency: claim,
+      result = await this.bookings.book(async (session) => {
+        if (claim) {
+          await session.lockIdempotency(claim);
+          const replay = storedDecision(
+            await session.readIdempotency(claim),
+            claim,
+          );
+          if (replay) {
+            return replay;
+          }
+        }
+        const row = await session.lockSlot(holdId);
+        if (claim) {
+          const replay = storedDecision(
+            await session.readIdempotency(claim),
+            claim,
+          );
+          if (replay) {
+            return replay;
+          }
+        }
+        if (
+          !row ||
+          row.state !== 'held' ||
+          row.heldByUserId !== actor.id ||
+          row.serviceId === null
+        ) {
+          return { kind: 'missing' };
+        }
+        if (
+          row.holdExpiresAt === null ||
+          row.holdExpiresAt.getTime() <= this.now().getTime()
+        ) {
+          return { kind: 'expired' };
+        }
+        const inserted = await session.insertAppointment({
+          timeSlotId: row.id,
+          patientId: actor.id,
+          serviceId: row.serviceId,
+        });
+        await session.markSlotBooked(row.id);
+        const appointment: Appointment = {
+          id: inserted.id,
+          patientId: actor.id,
+          practitionerId: row.practitionerId,
+          serviceId: row.serviceId,
+          startsAt: row.startsAt,
+          endsAt: row.endsAt,
+          state: 'booked',
+          version: inserted.version,
+        };
+        if (claim) {
+          const conflict = await session.saveIdempotency(claim, {
+            ...appointment,
+            startsAt: appointment.startsAt.toISOString(),
+            endsAt: appointment.endsAt.toISOString(),
+          });
+          if (conflict) {
+            throw new IdempotencyConflict(conflict);
+          }
+        }
+        return { kind: 'confirmed', appointment };
       });
     } catch (error) {
+      if (error instanceof IdempotencyConflict) {
+        if (!claim || error.stored.requestHash !== claim.requestHash) {
+          throw new DomainError(
+            'idempotency_key_reuse',
+            'This Idempotency-Key was already used with a different body.',
+          );
+        }
+        return {
+          appointment: appointmentFromStored(error.stored.body),
+          replayed: true,
+        };
+      }
       if (isExclusionViolation(error)) {
         throw new DomainError(
           'slot_unavailable',
@@ -109,6 +188,19 @@ export class AppointmentsService {
     this.notify(result.appointment);
     return { appointment: result.appointment, replayed: false };
   }
+}
+
+function storedDecision(
+  existing: StoredIdempotency | null,
+  claim: IdempotencyClaim,
+): ConfirmLockResult | null {
+  if (!existing) {
+    return null;
+  }
+  if (existing.requestHash !== claim.requestHash) {
+    return { kind: 'reuse' };
+  }
+  return { kind: 'replay', body: existing.body };
 }
 
 function appointmentFromStored(body: unknown): Appointment {

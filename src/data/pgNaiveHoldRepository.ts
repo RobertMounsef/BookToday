@@ -2,15 +2,12 @@
 // Demo-only and unsafe: writeHold does not take SELECT FOR UPDATE.
 
 import pg from 'pg';
-import {
-  isHoldable,
-  type HoldSlot,
-  type NaiveHoldRepository,
-} from '../domain/naiveHolds';
-import type { Appointment, ConfirmLockResult } from '../domain/appointments';
+import type { BookingSession } from '../domain/appointments';
+import type { HoldSlot, NaiveHoldRepository } from '../domain/naiveHolds';
 import type {
-  HoldLockResult,
+  HoldSession,
   IdempotencyClaim,
+  StoredIdempotency,
 } from '../domain/protectedHolds';
 import type { Schedule, WorkingWindow } from '../domain/scheduleRules';
 
@@ -102,209 +99,51 @@ export class PgNaiveHoldRepository implements NaiveHoldRepository {
     );
   }
 
-  async holdWithLock(input: {
-    slotId: string;
-    serviceId: string;
-    userId: string;
-    holdExpiresAt: Date;
-    now: Date;
-    idempotency?: IdempotencyClaim;
-  }): Promise<HoldLockResult> {
-    const client = new pg.Client({ connectionString: this.databaseUrl });
-    await client.connect();
-    try {
-      await client.query('BEGIN');
-      if (input.idempotency) {
-        const existing = await client.query<{
-          request_hash: string;
-          response_body: unknown;
-        }>(
-          `SELECT request_hash, response_body
-           FROM idempotency_keys
-           WHERE idempotency_key = $1 AND endpoint = $2 AND subject = $3
-           FOR UPDATE`,
-          [
-            input.idempotency.key,
-            input.idempotency.endpoint,
-            input.idempotency.subject,
-          ],
-        );
-        const stored = existing.rows[0];
-        if (stored) {
-          await client.query('ROLLBACK');
-          if (stored.request_hash !== input.idempotency.requestHash) {
-            return { kind: 'reuse' };
-          }
-          return { kind: 'replay', body: stored.response_body };
-        }
-      }
-      const locked = await client.query<SlotRow>(
-        `SELECT id, practitioner_id, starts_at, ends_at, state,
-                service_id, held_by_user_id, hold_expires_at
-         FROM time_slots
-         WHERE id = $1
-         FOR UPDATE`,
-        [input.slotId],
-      );
-      const row = locked.rows[0];
-      if (!row || !isHoldable(slotFromRow(row), input.now)) {
-        await client.query('ROLLBACK');
-        return { kind: 'unavailable' };
-      }
-      await client.query(
-        `UPDATE time_slots
-         SET state = 'held',
-             service_id = $2,
-             held_by_user_id = $3,
-             hold_expires_at = $4,
-             version = version + 1
-         WHERE id = $1`,
-        [input.slotId, input.serviceId, input.userId, input.holdExpiresAt],
-      );
-      if (input.idempotency) {
-        const responseBody = {
-          id: row.id,
-          practitionerId: row.practitioner_id,
-          serviceId: input.serviceId,
-          startsAt: row.starts_at,
-          endsAt: row.ends_at,
-          holdExpiresAt: input.holdExpiresAt,
-          state: 'held',
-        };
-        // The idempotency row is written in this same transaction as the hold.
-        // Writing it before the hold would replay a failed hold as success.
-        // Writing it after commit would let a retry create a second hold.
-        await client.query(
-          `INSERT INTO idempotency_keys (
-             idempotency_key, endpoint, subject, request_hash, response_body
-           )
-           VALUES ($1, $2, $3, $4, $5::jsonb)`,
-          [
-            input.idempotency.key,
-            input.idempotency.endpoint,
-            input.idempotency.subject,
-            input.idempotency.requestHash,
-            JSON.stringify(responseBody),
-          ],
-        );
-      }
-      await client.query('COMMIT');
-      return { kind: 'held' };
-    } catch (error) {
-      await client.query('ROLLBACK').catch(() => undefined);
-      throw error;
-    } finally {
-      await client.end().catch(() => undefined);
-    }
+  async transaction<T>(run: (session: HoldSession) => Promise<T>): Promise<T> {
+    return this.connect(async (client) => run(holdSession(client)));
   }
 
-  async confirmWithLock(input: {
-    holdId: string;
-    actorId: string;
-    now: Date;
-    idempotency?: IdempotencyClaim;
-  }): Promise<ConfirmLockResult> {
+  async book<T>(run: (session: BookingSession) => Promise<T>): Promise<T> {
+    return this.connect(async (client) =>
+      run({
+        ...holdSession(client),
+        insertAppointment: async (input) => {
+          const inserted = await client.query<{ id: string; version: number }>(
+            `INSERT INTO appointments (
+               time_slot_id, patient_id, service_id, state
+             )
+             VALUES ($1, $2, $3, 'booked')
+             RETURNING id, version`,
+            [input.timeSlotId, input.patientId, input.serviceId],
+          );
+          return {
+            id: inserted.rows[0].id,
+            version: Number(inserted.rows[0].version),
+          };
+        },
+        markSlotBooked: async (slotId) => {
+          await client.query(
+            `UPDATE time_slots
+             SET state = 'booked',
+                 hold_expires_at = NULL,
+                 held_by_user_id = NULL,
+                 version = version + 1
+             WHERE id = $1`,
+            [slotId],
+          );
+        },
+      }),
+    );
+  }
+
+  private async connect<T>(run: (client: pg.Client) => Promise<T>): Promise<T> {
     const client = new pg.Client({ connectionString: this.databaseUrl });
     await client.connect();
     try {
       await client.query('BEGIN');
-      if (input.idempotency) {
-        const existing = await client.query<{
-          request_hash: string;
-          response_body: unknown;
-        }>(
-          `SELECT request_hash, response_body
-           FROM idempotency_keys
-           WHERE idempotency_key = $1 AND endpoint = $2 AND subject = $3
-           FOR UPDATE`,
-          [
-            input.idempotency.key,
-            input.idempotency.endpoint,
-            input.idempotency.subject,
-          ],
-        );
-        const stored = existing.rows[0];
-        if (stored) {
-          await client.query('ROLLBACK');
-          if (stored.request_hash !== input.idempotency.requestHash) {
-            return { kind: 'reuse' };
-          }
-          return { kind: 'replay', body: stored.response_body };
-        }
-      }
-      const locked = await client.query<SlotRow>(
-        `SELECT id, practitioner_id, starts_at, ends_at, state,
-                service_id, held_by_user_id, hold_expires_at
-         FROM time_slots
-         WHERE id = $1
-         FOR UPDATE`,
-        [input.holdId],
-      );
-      const row = locked.rows[0];
-      if (
-        !row ||
-        row.state !== 'held' ||
-        row.held_by_user_id !== input.actorId ||
-        row.service_id === null
-      ) {
-        await client.query('ROLLBACK');
-        return { kind: 'missing' };
-      }
-      if (
-        row.hold_expires_at === null ||
-        row.hold_expires_at.getTime() <= input.now.getTime()
-      ) {
-        await client.query('ROLLBACK');
-        return { kind: 'expired' };
-      }
-      const inserted = await client.query<{ id: string; version: number }>(
-        `INSERT INTO appointments (time_slot_id, patient_id, state)
-         VALUES ($1, $2, 'booked')
-         RETURNING id, version`,
-        [row.id, input.actorId],
-      );
-      await client.query(
-        `UPDATE time_slots
-         SET state = 'booked',
-             hold_expires_at = NULL,
-             held_by_user_id = NULL,
-             version = version + 1
-         WHERE id = $1`,
-        [row.id],
-      );
-      const appointment: Appointment = {
-        id: inserted.rows[0].id,
-        patientId: input.actorId,
-        practitionerId: row.practitioner_id,
-        serviceId: row.service_id,
-        startsAt: row.starts_at,
-        endsAt: row.ends_at,
-        state: 'booked',
-        version: inserted.rows[0].version,
-      };
-      if (input.idempotency) {
-        // Same rule as holds: the key is stored in this transaction, not before
-        // or after it, so a retry cannot book a second appointment.
-        await client.query(
-          `INSERT INTO idempotency_keys (
-             idempotency_key, endpoint, subject, request_hash, response_body
-           )
-           VALUES ($1, $2, $3, $4, $5::jsonb)`,
-          [
-            input.idempotency.key,
-            input.idempotency.endpoint,
-            input.idempotency.subject,
-            input.idempotency.requestHash,
-            JSON.stringify({
-              ...appointment,
-              startsAt: appointment.startsAt.toISOString(),
-              endsAt: appointment.endsAt.toISOString(),
-            }),
-          ],
-        );
-      }
+      const result = await run(client);
       await client.query('COMMIT');
-      return { kind: 'confirmed', appointment };
+      return result;
     } catch (error) {
       await client.query('ROLLBACK').catch(() => undefined);
       throw error;
@@ -338,6 +177,109 @@ function windowFromRow(row: WindowRow): WorkingWindow {
 function clockMinutes(value: string): number {
   const [hour, minute] = value.split(':');
   return Number(hour) * 60 + Number(minute);
+}
+
+function holdSession(client: pg.Client): HoldSession {
+  return {
+    lockIdempotency: async (claim) => {
+      // FOR UPDATE locks nothing when the key row is not there yet.
+      // This lock is held until the transaction ends, so a second
+      // request with the same key waits and then reads the stored row.
+      await client.query(
+        'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',
+        [idempotencyLockName(claim)],
+      );
+    },
+    readIdempotency: (claim) => readIdempotency(client, claim),
+    lockSlot: async (slotId) => {
+      const locked = await client.query<SlotRow>(
+        `SELECT id, practitioner_id, starts_at, ends_at, state,
+                service_id, held_by_user_id, hold_expires_at
+         FROM time_slots
+         WHERE id = $1
+         FOR UPDATE`,
+        [slotId],
+      );
+      const row = locked.rows[0];
+      return row ? slotFromRow(row) : null;
+    },
+    writeHold: async (input) => {
+      await client.query(
+        `UPDATE time_slots
+         SET state = 'held',
+             service_id = $2,
+             held_by_user_id = $3,
+             hold_expires_at = $4,
+             version = version + 1
+         WHERE id = $1`,
+        [input.slotId, input.serviceId, input.userId, input.holdExpiresAt],
+      );
+    },
+    saveIdempotency: async (claim, body) => {
+      // The key is stored in this same transaction as the hold or booking.
+      // Writing it before the change would replay a failed write as success.
+      // Writing it after commit would let a retry create a second one.
+      await client.query('SAVEPOINT idempotency_insert');
+      try {
+        await client.query(
+          `INSERT INTO idempotency_keys (
+             idempotency_key, endpoint, subject, request_hash, response_body
+           )
+           VALUES ($1, $2, $3, $4, $5::jsonb)`,
+          [
+            claim.key,
+            claim.endpoint,
+            claim.subject,
+            claim.requestHash,
+            JSON.stringify(body),
+          ],
+        );
+        await client.query('RELEASE SAVEPOINT idempotency_insert');
+        return null;
+      } catch (error) {
+        if (!isIdempotencyUnique(error)) {
+          throw error;
+        }
+        await client.query('ROLLBACK TO SAVEPOINT idempotency_insert');
+        return readIdempotency(client, claim);
+      }
+    },
+  };
+}
+
+function idempotencyLockName(claim: IdempotencyClaim): string {
+  return `${claim.endpoint}\n${claim.subject}\n${claim.key}`;
+}
+
+async function readIdempotency(
+  client: pg.Client,
+  claim: IdempotencyClaim,
+): Promise<StoredIdempotency | null> {
+  const existing = await client.query<{
+    request_hash: string;
+    response_body: unknown;
+  }>(
+    `SELECT request_hash, response_body
+     FROM idempotency_keys
+     WHERE idempotency_key = $1 AND endpoint = $2 AND subject = $3`,
+    [claim.key, claim.endpoint, claim.subject],
+  );
+  const stored = existing.rows[0];
+  if (!stored) {
+    return null;
+  }
+  return { requestHash: stored.request_hash, body: stored.response_body };
+}
+
+function isIdempotencyUnique(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'code' in error &&
+    (error as { code?: unknown }).code === '23505' &&
+    (error as { constraint?: unknown }).constraint ===
+      'idempotency_keys_identity_unique'
+  );
 }
 
 function slotFromRow(row: SlotRow): HoldSlot {

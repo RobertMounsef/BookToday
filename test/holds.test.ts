@@ -3,12 +3,11 @@ import request from 'supertest';
 import { HoldsService } from '../src/domain/holds';
 import {
   HOLD_TTL_MS,
-  isHoldable,
   type HoldSlot,
   type NaiveHoldRepository,
 } from '../src/domain/naiveHolds';
 import type {
-  HoldLockResult,
+  HoldSession,
   IdempotencyClaim,
 } from '../src/domain/protectedHolds';
 import type { Schedule } from '../src/domain/scheduleRules';
@@ -34,43 +33,32 @@ const schedule: Schedule = {
 };
 
 class MemoryHolds implements NaiveHoldRepository {
-  async holdWithLock(input: {
-    slotId: string;
-    serviceId: string;
-    userId: string;
-    holdExpiresAt: Date;
-    now: Date;
-    idempotency?: IdempotencyClaim;
-  }): Promise<HoldLockResult> {
-    if (input.idempotency) {
-      const saved = this.saved.get(this.identity(input.idempotency));
-      if (saved) {
-        if (saved.hash !== input.idempotency.requestHash) {
-          return { kind: 'reuse' };
+  async transaction<T>(run: (session: HoldSession) => Promise<T>): Promise<T> {
+    return run({
+      lockIdempotency: async () => {},
+      readIdempotency: async (claim) => {
+        const saved = this.saved.get(this.identity(claim));
+        return saved ? { requestHash: saved.hash, body: saved.body } : null;
+      },
+      lockSlot: async (id) => {
+        const slot = this.storedSlot(id);
+        return slot ? { ...slot } : null;
+      },
+      writeHold: async (input) => {
+        await this.writeHold(input);
+      },
+      saveIdempotency: async (claim, body) => {
+        const saved = this.saved.get(this.identity(claim));
+        if (saved) {
+          return { requestHash: saved.hash, body: saved.body };
         }
-        return { kind: 'replay', body: saved.body };
-      }
-    }
-    const slot = this.storedSlot(input.slotId);
-    if (!slot || !isHoldable(slot, input.now)) {
-      return { kind: 'unavailable' };
-    }
-    await this.writeHold(input);
-    if (input.idempotency) {
-      this.saved.set(this.identity(input.idempotency), {
-        hash: input.idempotency.requestHash,
-        body: {
-          id: slot.id,
-          practitionerId: slot.practitionerId,
-          serviceId: input.serviceId,
-          startsAt: slot.startsAt.toISOString(),
-          endsAt: slot.endsAt.toISOString(),
-          holdExpiresAt: input.holdExpiresAt.toISOString(),
-          state: 'held',
-        },
-      });
-    }
-    return { kind: 'held' };
+        this.saved.set(this.identity(claim), {
+          hash: claim.requestHash,
+          body,
+        });
+        return null;
+      },
+    });
   }
 
   storedSlot(id: string): HoldSlot | null {
@@ -270,14 +258,9 @@ describe('naive holds', () => {
 class RacingLock extends MemoryHolds {
   private tail: Promise<void> = Promise.resolve();
 
-  override async holdWithLock(input: {
-    slotId: string;
-    serviceId: string;
-    userId: string;
-    holdExpiresAt: Date;
-    now: Date;
-    idempotency?: IdempotencyClaim;
-  }): Promise<HoldLockResult> {
+  override async transaction<T>(
+    run: (session: HoldSession) => Promise<T>,
+  ): Promise<T> {
     const previous = this.tail;
     let release: () => void = () => {};
     this.tail = new Promise((resolve) => {
@@ -285,7 +268,7 @@ class RacingLock extends MemoryHolds {
     });
     await previous;
     try {
-      return await super.holdWithLock(input);
+      return await super.transaction(run);
     } finally {
       release();
     }
@@ -324,7 +307,7 @@ describe('protected holds', () => {
     );
 
     const blocked = new MemoryHolds();
-    blocked.holdWithLock = async () => {
+    blocked.transaction = async () => {
       throw Object.assign(new Error('exclusion'), { code: '23P01' });
     };
     await expect(
