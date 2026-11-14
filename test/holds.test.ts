@@ -3,11 +3,10 @@ import request from 'supertest';
 import { HoldsService } from '../src/domain/holds';
 import {
   HOLD_TTL_MS,
-  isHoldable,
   type HoldSlot,
   type NaiveHoldRepository,
 } from '../src/domain/naiveHolds';
-import type { HoldLockResult } from '../src/domain/protectedHolds';
+import type { HoldSession } from '../src/domain/protectedHolds';
 import type { Schedule } from '../src/domain/scheduleRules';
 import { Hs256Tokens } from '../src/domain/tokens';
 import { createApp } from '../src/interface/app';
@@ -31,19 +30,13 @@ const schedule: Schedule = {
 };
 
 class MemoryHolds implements NaiveHoldRepository {
-  async holdWithLock(input: {
-    slotId: string;
-    serviceId: string;
-    userId: string;
-    holdExpiresAt: Date;
-    now: Date;
-  }): Promise<HoldLockResult> {
-    const slot = await this.findSlot();
-    if (!slot || !isHoldable(slot, input.now)) {
-      return 'unavailable';
-    }
-    await this.writeHold(input);
-    return 'held';
+  async transaction<T>(run: (session: HoldSession) => Promise<T>): Promise<T> {
+    return run({
+      lockSlot: async () => (this.slot ? { ...this.slot } : null),
+      writeHold: async (input) => {
+        await this.writeHold(input);
+      },
+    });
   }
 
   slot: HoldSlot | null = {
@@ -220,13 +213,9 @@ describe('naive holds', () => {
 class RacingLock extends MemoryHolds {
   private tail: Promise<void> = Promise.resolve();
 
-  override async holdWithLock(input: {
-    slotId: string;
-    serviceId: string;
-    userId: string;
-    holdExpiresAt: Date;
-    now: Date;
-  }): Promise<HoldLockResult> {
+  override async transaction<T>(
+    run: (session: HoldSession) => Promise<T>,
+  ): Promise<T> {
     const previous = this.tail;
     let release: () => void = () => {};
     this.tail = new Promise((resolve) => {
@@ -234,7 +223,7 @@ class RacingLock extends MemoryHolds {
     });
     await previous;
     try {
-      return await super.holdWithLock(input);
+      return await super.transaction(run);
     } finally {
       release();
     }
@@ -273,7 +262,7 @@ describe('protected holds', () => {
     );
 
     const blocked = new MemoryHolds();
-    blocked.holdWithLock = async () => {
+    blocked.transaction = async () => {
       throw Object.assign(new Error('exclusion'), { code: '23P01' });
     };
     await expect(

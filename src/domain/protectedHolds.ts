@@ -5,22 +5,30 @@ import { DomainError } from './errors';
 import {
   HOLD_TTL_MS,
   holdRecord,
+  isHoldable,
   prepareHold,
   type Hold,
   type HoldRequest,
+  type HoldSlot,
   type NaiveHoldRepository,
 } from './naiveHolds';
 
-export type HoldLockResult = 'held' | 'unavailable';
+export interface HoldWrite {
+  slotId: string;
+  serviceId: string;
+  userId: string;
+  holdExpiresAt: Date;
+}
+
+// The data layer opens the transaction and locks the row.
+// This session is how the domain reads that row and asks for the write.
+export interface HoldSession {
+  lockSlot(slotId: string): Promise<HoldSlot | null>;
+  writeHold(input: HoldWrite): Promise<void>;
+}
 
 export interface ProtectedHoldRepository extends NaiveHoldRepository {
-  holdWithLock(input: {
-    slotId: string;
-    serviceId: string;
-    userId: string;
-    holdExpiresAt: Date;
-    now: Date;
-  }): Promise<HoldLockResult>;
+  transaction<T>(run: (session: HoldSession) => Promise<T>): Promise<T>;
 }
 
 export function isExclusionViolation(error: unknown): boolean {
@@ -41,12 +49,18 @@ export async function createProtectedHold(
   const slot = await prepareHold(repo, request, now);
   const holdExpiresAt = new Date(now.getTime() + HOLD_TTL_MS);
   try {
-    const result = await repo.holdWithLock({
-      slotId: slot.id,
-      serviceId: request.serviceId,
-      userId: actor.id,
-      holdExpiresAt,
-      now,
+    const result = await repo.transaction(async (session) => {
+      const locked = await session.lockSlot(slot.id);
+      if (!locked || !isHoldable(locked, now)) {
+        return 'unavailable';
+      }
+      await session.writeHold({
+        slotId: slot.id,
+        serviceId: request.serviceId,
+        userId: actor.id,
+        holdExpiresAt,
+      });
+      return 'held';
     });
     if (result !== 'held') {
       throw new DomainError(
