@@ -3,11 +3,13 @@
 import path from 'path';
 import express, { type RequestHandler } from 'express';
 import { middleware } from 'express-openapi-validator';
+import type { AppointmentsService } from '../domain/appointments';
 import type { AuthService } from '../domain/auth';
 import type { DiscoveryService } from '../domain/discovery';
 import { DomainError } from '../domain/errors';
 import type { HoldsService } from '../domain/holds';
 import type { Hs256Tokens } from '../domain/tokens';
+import { createAppointmentController } from './appointmentsController';
 import { createTokenController } from './authController';
 import {
   createAvailabilityController,
@@ -21,6 +23,7 @@ export type AppDependencies = {
   // Lets a test prove a rejected request never reaches the hold handler.
   createHold?: RequestHandler;
   holds?: HoldsService;
+  appointments?: AppointmentsService;
   discovery?: DiscoveryService;
   auth?: AuthService;
   tokens?: Hs256Tokens;
@@ -72,6 +75,13 @@ export function createApp(deps: AppDependencies = {}): express.Express {
           );
         }) satisfies RequestHandler));
   app.post('/v1/holds', guard, createHold);
+  if (deps.appointments) {
+    app.post(
+      '/v1/appointments',
+      guard,
+      createAppointmentController(deps.appointments),
+    );
+  }
 
   app.use((_req, res) => {
     sendProblem(res, 404, 'not_found', 'Not found');

@@ -71,7 +71,7 @@ export function isExclusionViolation(error: unknown): boolean {
   );
 }
 
-class IdempotencyConflict extends Error {
+export class IdempotencyConflict extends Error {
   constructor(readonly stored: StoredIdempotency) {
     super('idempotency conflict');
   }
