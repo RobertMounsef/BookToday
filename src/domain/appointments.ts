@@ -18,9 +18,10 @@ export type Appointment = {
   patientId: string;
   practitionerId: string;
   serviceId: string;
+  clinicId: string;
   startsAt: Date;
   endsAt: Date;
-  state: 'booked';
+  state: 'booked' | 'cancelled';
   version: number;
 };
 
@@ -55,6 +56,30 @@ export function recordConfirmationNotification(appointment: Appointment): void {
   void appointment;
 }
 
+// A later issue sends the cancellation notice from here.
+// This issue does not send SMS or email.
+export function recordCancellationNotice(appointment: Appointment): void {
+  void appointment;
+}
+
+export function assertCanAct(actor: Actor, appointment: Appointment): void {
+  const patientOwnsIt =
+    actor.role === 'patient' && actor.id === appointment.patientId;
+  const staffInClinic =
+    actor.role === 'staff' &&
+    appointment.clinicId.length > 0 &&
+    actor.clinicId === appointment.clinicId;
+  if (!patientOwnsIt && !staffInClinic) {
+    throw new DomainError('not_found', 'Appointment not found.');
+  }
+}
+
+export interface AppointmentRecords {
+  findById(id: string): Promise<Appointment | null>;
+  // Zero rows means the version did not match. The row is left unchanged.
+  cancel(input: { id: string; version: number }): Promise<Appointment | null>;
+}
+
 export class AppointmentsService {
   constructor(
     private readonly bookings: ConfirmRepository,
@@ -62,6 +87,17 @@ export class AppointmentsService {
     private readonly notify: (
       appointment: Appointment,
     ) => void = recordConfirmationNotification,
+    private readonly records: AppointmentRecords = {
+      async findById() {
+        return null;
+      },
+      async cancel() {
+        return null;
+      },
+    },
+    private readonly notifyCancellation: (
+      appointment: Appointment,
+    ) => void = recordCancellationNotice,
   ) {}
 
   async confirm(
@@ -126,6 +162,7 @@ export class AppointmentsService {
           patientId: actor.id,
           practitionerId: row.practitionerId,
           serviceId: row.serviceId,
+          clinicId: actor.clinicId,
           startsAt: row.startsAt,
           endsAt: row.endsAt,
           state: 'booked',
@@ -188,6 +225,36 @@ export class AppointmentsService {
     this.notify(result.appointment);
     return { appointment: result.appointment, replayed: false };
   }
+
+  async get(actor: Actor, id: string): Promise<Appointment> {
+    const appointment = await this.records.findById(id);
+    if (!appointment) {
+      throw new DomainError('not_found', 'Appointment not found.');
+    }
+    assertCanAct(actor, appointment);
+    return appointment;
+  }
+
+  async cancel(
+    actor: Actor,
+    id: string,
+    version: number,
+  ): Promise<Appointment> {
+    const appointment = await this.records.findById(id);
+    if (!appointment) {
+      throw new DomainError('not_found', 'Appointment not found.');
+    }
+    assertCanAct(actor, appointment);
+    const updated = await this.records.cancel({ id, version });
+    if (!updated) {
+      throw new DomainError(
+        'stale_appointment',
+        'The appointment was updated by someone else.',
+      );
+    }
+    this.notifyCancellation(updated);
+    return updated;
+  }
 }
 
 function storedDecision(
@@ -216,6 +283,7 @@ function appointmentFromStored(body: unknown): Appointment {
     patientId: String(record.patientId),
     practitionerId: String(record.practitionerId),
     serviceId: String(record.serviceId),
+    clinicId: String(record.clinicId ?? ''),
     startsAt: new Date(String(record.startsAt)),
     endsAt: new Date(String(record.endsAt)),
     state: 'booked',

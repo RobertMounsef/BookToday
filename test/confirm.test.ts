@@ -231,6 +231,7 @@ describe('confirm a hold', () => {
         patientId: actor.id,
         practitionerId: holdRequest.practitionerId,
         serviceId: holdRequest.serviceId,
+        clinicId: actor.clinicId,
         startsAt: holdRequest.startsAt,
         endsAt: new Date('2026-01-12T14:30:00.000Z'),
         state: 'booked',

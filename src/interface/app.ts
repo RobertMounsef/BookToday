@@ -9,7 +9,11 @@ import type { DiscoveryService } from '../domain/discovery';
 import { DomainError } from '../domain/errors';
 import type { HoldsService } from '../domain/holds';
 import type { Hs256Tokens } from '../domain/tokens';
-import { createAppointmentController } from './appointmentsController';
+import {
+  cancelAppointmentController,
+  createAppointmentController,
+  getAppointmentController,
+} from './appointmentsController';
 import { createTokenController } from './authController';
 import {
   createAvailabilityController,
@@ -80,6 +84,16 @@ export function createApp(deps: AppDependencies = {}): express.Express {
       '/v1/appointments',
       guard,
       createAppointmentController(deps.appointments),
+    );
+    app.get(
+      '/v1/appointments/:id',
+      guard,
+      getAppointmentController(deps.appointments),
+    );
+    app.delete(
+      '/v1/appointments/:id',
+      guard,
+      cancelAppointmentController(deps.appointments),
     );
   }
 
