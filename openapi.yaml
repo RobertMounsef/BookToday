@@ -205,6 +205,38 @@ paths:
                 code: outside_working_hours
                 correlationId: pending
   /v1/appointments:
+    get:
+      operationId: listAppointments
+      tags: [appointments]
+      summary: List appointments in a time window
+      description: |
+        Requires a bearer token.
+        A patient receives only their own appointments. Staff receive only appointments
+        in their clinic. The window is `[from, to)`.
+      parameters:
+        - name: from
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date-time
+      responses:
+        '200':
+          description: Appointments the caller is allowed to see.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AppointmentList'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
     post:
       operationId: createAppointment
       tags: [appointments]
@@ -568,6 +600,14 @@ components:
         holdId:
           type: string
           format: uuid
+    AppointmentList:
+      type: object
+      required: [appointments]
+      properties:
+        appointments:
+          type: array
+          items:
+            $ref: '#/components/schemas/Appointment'
     Appointment:
       type: object
       required:

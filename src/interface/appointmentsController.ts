@@ -32,6 +32,30 @@ export function createAppointmentController(
   };
 }
 
+export function listAppointmentsController(
+  appointments: AppointmentsService,
+): RequestHandler {
+  return async (req, res, next) => {
+    const actor = res.locals.actor as Actor | undefined;
+    if (!actor) {
+      next(
+        new DomainError('unauthorized', 'A valid bearer token is required.'),
+      );
+      return;
+    }
+    try {
+      const rows = await appointments.list(
+        actor,
+        new Date(String(req.query.from)),
+        new Date(String(req.query.to)),
+      );
+      res.status(200).json({ appointments: rows.map(appointmentJson) });
+    } catch (error) {
+      next(error);
+    }
+  };
+}
+
 export function getAppointmentController(
   appointments: AppointmentsService,
 ): RequestHandler {
