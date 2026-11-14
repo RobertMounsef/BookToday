@@ -4,11 +4,16 @@ import path from 'path';
 import express, { type RequestHandler } from 'express';
 import { middleware } from 'express-openapi-validator';
 import type { AuthService } from '../domain/auth';
+import type { DiscoveryService } from '../domain/discovery';
 import { DomainError } from '../domain/errors';
 import { HoldsService } from '../domain/holds';
 import type { SlotRepository } from '../domain/slotRepository';
 import type { Hs256Tokens } from '../domain/tokens';
 import { createTokenController } from './authController';
+import {
+  createAvailabilityController,
+  createPractitionerController,
+} from './discoveryController';
 import { createHoldController } from './holdsController';
 import { problemErrorHandler, sendProblem } from './problem';
 import { requireActor } from './requireActor';
@@ -23,6 +28,7 @@ export type AppDependencies = {
   // Lets a test prove a rejected request never reaches the hold handler.
   createHold?: RequestHandler;
   holds?: HoldsService;
+  discovery?: DiscoveryService;
   auth?: AuthService;
   tokens?: Hs256Tokens;
 };
@@ -46,6 +52,11 @@ export function createApp(deps: AppDependencies = {}): express.Express {
 
   if (deps.auth) {
     app.post('/v1/auth/token', createTokenController(deps.auth));
+  }
+
+  if (deps.discovery) {
+    app.get('/v1/practitioners', createPractitionerController(deps.discovery));
+    app.get('/v1/availability', createAvailabilityController(deps.discovery));
   }
 
   const guard: RequestHandler = deps.tokens
