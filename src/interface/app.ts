@@ -13,6 +13,7 @@ import {
   cancelAppointmentController,
   createAppointmentController,
   getAppointmentController,
+  listAppointmentsController,
 } from './appointmentsController';
 import { createTokenController } from './authController';
 import {
@@ -84,6 +85,11 @@ export function createApp(deps: AppDependencies = {}): express.Express {
       '/v1/appointments',
       guard,
       createAppointmentController(deps.appointments),
+    );
+    app.get(
+      '/v1/appointments',
+      guard,
+      listAppointmentsController(deps.appointments),
     );
     app.get(
       '/v1/appointments/:id',

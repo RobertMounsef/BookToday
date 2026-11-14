@@ -62,20 +62,25 @@ export function recordCancellationNotice(appointment: Appointment): void {
   void appointment;
 }
 
-export function assertCanAct(actor: Actor, appointment: Appointment): void {
+export function canAct(actor: Actor, appointment: Appointment): boolean {
   const patientOwnsIt =
     actor.role === 'patient' && actor.id === appointment.patientId;
   const staffInClinic =
     actor.role === 'staff' &&
     appointment.clinicId.length > 0 &&
     actor.clinicId === appointment.clinicId;
-  if (!patientOwnsIt && !staffInClinic) {
+  return patientOwnsIt || staffInClinic;
+}
+
+export function assertCanAct(actor: Actor, appointment: Appointment): void {
+  if (!canAct(actor, appointment)) {
     throw new DomainError('not_found', 'Appointment not found.');
   }
 }
 
 export interface AppointmentRecords {
   findById(id: string): Promise<Appointment | null>;
+  listBetween(from: Date, to: Date): Promise<Appointment[]>;
   // Zero rows means the version did not match. The row is left unchanged.
   cancel(input: { id: string; version: number }): Promise<Appointment | null>;
 }
@@ -90,6 +95,9 @@ export class AppointmentsService {
     private readonly records: AppointmentRecords = {
       async findById() {
         return null;
+      },
+      async listBetween() {
+        return [];
       },
       async cancel() {
         return null;
@@ -224,6 +232,11 @@ export class AppointmentsService {
     }
     this.notify(result.appointment);
     return { appointment: result.appointment, replayed: false };
+  }
+
+  async list(actor: Actor, from: Date, to: Date): Promise<Appointment[]> {
+    const rows = await this.records.listBetween(from, to);
+    return rows.filter((row) => canAct(actor, row));
   }
 
   async get(actor: Actor, id: string): Promise<Appointment> {

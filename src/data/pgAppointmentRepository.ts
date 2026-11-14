@@ -37,6 +37,22 @@ JOIN practitioners AS practitioner ON practitioner.id = slot.practitioner_id`;
 export class PgAppointmentRepository implements AppointmentRecords {
   constructor(private readonly databaseUrl: string) {}
 
+  async listBetween(from: Date, to: Date): Promise<Appointment[]> {
+    const client = new pg.Client({ connectionString: this.databaseUrl });
+    await client.connect();
+    try {
+      const result = await client.query<AppointmentRow>(
+        `${SELECT_APPOINTMENT}
+         WHERE slot.starts_at >= $1 AND slot.starts_at < $2
+         ORDER BY slot.starts_at`,
+        [from, to],
+      );
+      return result.rows.map(appointmentFromRow);
+    } finally {
+      await client.end().catch(() => undefined);
+    }
+  }
+
   async findById(id: string): Promise<Appointment | null> {
     const client = new pg.Client({ connectionString: this.databaseUrl });
     await client.connect();

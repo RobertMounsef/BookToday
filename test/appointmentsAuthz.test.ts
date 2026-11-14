@@ -57,6 +57,10 @@ class MemoryRecords implements AppointmentRecords {
     return id === this.row.id ? { ...this.row } : null;
   }
 
+  async listBetween(): Promise<Appointment[]> {
+    return [{ ...this.row }];
+  }
+
   async cancel(input: {
     id: string;
     version: number;
@@ -161,6 +165,40 @@ describe('appointment authorization', () => {
       version: 1,
     });
     expect(notices).toHaveLength(1);
+  });
+
+  it('lists only appointments the actor may see', async () => {
+    const own = booked();
+    const foreignClinic = {
+      ...booked(),
+      id: '70000000-0000-4000-8000-000000000002',
+      clinicId: otherClinicStaff.clinicId,
+      patientId: '40000000-0000-4000-8000-000000000088',
+    };
+    const records: AppointmentRecords = {
+      async findById() {
+        return null;
+      },
+      async listBetween() {
+        return [own, foreignClinic];
+      },
+      async cancel() {
+        return null;
+      },
+    };
+    const service = new AppointmentsService(
+      unusedBookings,
+      () => new Date(),
+      recordConfirmationNotification,
+      records,
+    );
+    const from = new Date('2026-01-12T00:00:00.000Z');
+    const to = new Date('2026-01-13T00:00:00.000Z');
+    await expect(service.list(patient, from, to)).resolves.toEqual([own]);
+    await expect(service.list(staff, from, to)).resolves.toEqual([own]);
+    await expect(service.list(otherClinicStaff, from, to)).resolves.toEqual([
+      foreignClinic,
+    ]);
   });
 
   it('uses a version predicate so a lost update changes zero rows', () => {
