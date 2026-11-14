@@ -6,6 +6,7 @@ import {
   type HoldSlot,
   type NaiveHoldRepository,
 } from '../src/domain/naiveHolds';
+import type { HoldSession } from '../src/domain/protectedHolds';
 import type { Schedule } from '../src/domain/scheduleRules';
 import { Hs256Tokens } from '../src/domain/tokens';
 import { createApp } from '../src/interface/app';
@@ -29,6 +30,15 @@ const schedule: Schedule = {
 };
 
 class MemoryHolds implements NaiveHoldRepository {
+  async transaction<T>(run: (session: HoldSession) => Promise<T>): Promise<T> {
+    return run({
+      lockSlot: async () => (this.slot ? { ...this.slot } : null),
+      writeHold: async (input) => {
+        await this.writeHold(input);
+      },
+    });
+  }
+
   slot: HoldSlot | null = {
     id: '60000000-0000-4000-8000-000000000001',
     practitionerId: '30000000-0000-4000-8000-000000000001',
@@ -197,5 +207,69 @@ describe('naive holds', () => {
     });
     expect(second.status).toBe(409);
     expect(second.body.code).toBe('slot_unavailable');
+  });
+});
+
+class RacingLock extends MemoryHolds {
+  private tail: Promise<void> = Promise.resolve();
+
+  override async transaction<T>(
+    run: (session: HoldSession) => Promise<T>,
+  ): Promise<T> {
+    const previous = this.tail;
+    let release: () => void = () => {};
+    this.tail = new Promise((resolve) => {
+      release = resolve;
+    });
+    await previous;
+    try {
+      return await super.transaction(run);
+    } finally {
+      release();
+    }
+  }
+}
+
+describe('protected holds', () => {
+  it('keeps a single hold where the unlocked write accepts two', async () => {
+    const locked = new RacingLock();
+    const holds = new HoldsService(locked, 'protected', () => now);
+    const settled = await Promise.allSettled([
+      holds.createHold(actor, requestBody),
+      holds.createHold(actor, requestBody),
+    ]);
+
+    expect(settled.filter((item) => item.status === 'fulfilled')).toHaveLength(
+      1,
+    );
+    expect(locked.writes).toBe(1);
+  });
+
+  it('takes an expired hold and maps an exclusion failure to slot_unavailable', async () => {
+    const repo = new MemoryHolds();
+    if (!repo.slot) {
+      throw new Error('missing slot');
+    }
+    repo.slot.state = 'held';
+    repo.slot.serviceId = requestBody.serviceId;
+    repo.slot.heldByUserId = '40000000-0000-4000-8000-000000000003';
+    repo.slot.holdExpiresAt = new Date(now.getTime() - 1000);
+    const holds = new HoldsService(repo, 'protected', () => now);
+
+    const renewed = await holds.createHold(actor, requestBody);
+    expect(renewed.holdExpiresAt.toISOString()).toBe(
+      new Date(now.getTime() + HOLD_TTL_MS).toISOString(),
+    );
+
+    const blocked = new MemoryHolds();
+    blocked.transaction = async () => {
+      throw Object.assign(new Error('exclusion'), { code: '23P01' });
+    };
+    await expect(
+      new HoldsService(blocked, 'protected', () => now).createHold(
+        actor,
+        requestBody,
+      ),
+    ).rejects.toMatchObject({ code: 'slot_unavailable' });
   });
 });

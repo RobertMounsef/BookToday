@@ -73,13 +73,11 @@ export function isHoldable(slot: HoldSlot, now: Date): boolean {
   return slot.holdExpiresAt.getTime() <= now.getTime();
 }
 
-export async function createNaiveHold(
+export async function prepareHold(
   repo: NaiveHoldRepository,
-  actor: Actor,
   request: HoldRequest,
   now: Date,
-  pause: () => Promise<void> = visibleRacePause,
-): Promise<Hold> {
+): Promise<HoldSlot> {
   const schedule = await repo.loadSchedule(
     request.practitionerId,
     request.serviceId,
@@ -107,14 +105,14 @@ export async function createNaiveHold(
       DETAILS.slot_unavailable ?? 'That time is no longer available.',
     );
   }
-  await pause();
-  const holdExpiresAt = new Date(now.getTime() + HOLD_TTL_MS);
-  await repo.writeHold({
-    slotId: slot.id,
-    serviceId: request.serviceId,
-    userId: actor.id,
-    holdExpiresAt,
-  });
+  return slot;
+}
+
+export function holdRecord(
+  slot: HoldSlot,
+  request: HoldRequest,
+  holdExpiresAt: Date,
+): Hold {
   return {
     id: slot.id,
     practitionerId: slot.practitionerId,
@@ -124,4 +122,23 @@ export async function createNaiveHold(
     holdExpiresAt,
     state: 'held',
   };
+}
+
+export async function createNaiveHold(
+  repo: NaiveHoldRepository,
+  actor: Actor,
+  request: HoldRequest,
+  now: Date,
+  pause: () => Promise<void> = visibleRacePause,
+): Promise<Hold> {
+  const slot = await prepareHold(repo, request, now);
+  await pause();
+  const holdExpiresAt = new Date(now.getTime() + HOLD_TTL_MS);
+  await repo.writeHold({
+    slotId: slot.id,
+    serviceId: request.serviceId,
+    userId: actor.id,
+    holdExpiresAt,
+  });
+  return holdRecord(slot, request, holdExpiresAt);
 }

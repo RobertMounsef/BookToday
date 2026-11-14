@@ -7,15 +7,18 @@ import {
   visibleRacePause,
   type Hold,
   type HoldRequest,
-  type NaiveHoldRepository,
 } from './naiveHolds';
+import {
+  createProtectedHold,
+  type ProtectedHoldRepository,
+} from './protectedHolds';
 
 export type HoldsLocking = 'naive' | 'protected';
 
 export class HoldsService {
   constructor(
-    private readonly holds: NaiveHoldRepository,
-    private readonly locking: HoldsLocking = 'naive',
+    private readonly holds: ProtectedHoldRepository,
+    private readonly locking: HoldsLocking = 'protected',
     private readonly now: () => Date = () => new Date(),
     private readonly pause: () => Promise<void> = visibleRacePause,
   ) {}
@@ -27,11 +30,15 @@ export class HoldsService {
         'A valid bearer token is required.',
       );
     }
-    if (this.locking === 'protected') {
-      throw new Error(
-        'HOLDS_LOCKING=protected is not available until the row-locked handler exists',
+    if (this.locking === 'naive') {
+      return createNaiveHold(
+        this.holds,
+        actor,
+        request,
+        this.now(),
+        this.pause,
       );
     }
-    return createNaiveHold(this.holds, actor, request, this.now(), this.pause);
+    return createProtectedHold(this.holds, actor, request, this.now());
   }
 }
