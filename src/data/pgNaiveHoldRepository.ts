@@ -3,7 +3,11 @@
 
 import pg from 'pg';
 import type { HoldSlot, NaiveHoldRepository } from '../domain/naiveHolds';
-import type { HoldSession } from '../domain/protectedHolds';
+import type {
+  HoldSession,
+  IdempotencyClaim,
+  StoredIdempotency,
+} from '../domain/protectedHolds';
 import type { Schedule, WorkingWindow } from '../domain/scheduleRules';
 
 const CLINIC_TIME_ZONE = 'America/Toronto';
@@ -100,6 +104,16 @@ export class PgNaiveHoldRepository implements NaiveHoldRepository {
     try {
       await client.query('BEGIN');
       const result = await run({
+        lockIdempotency: async (claim) => {
+          // FOR UPDATE locks nothing when the key row is not there yet.
+          // This lock is held until the transaction ends, so a second
+          // request with the same key waits and then reads the stored row.
+          await client.query(
+            'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',
+            [idempotencyLockName(claim)],
+          );
+        },
+        readIdempotency: (claim) => readIdempotency(client, claim),
         lockSlot: async (slotId) => {
           const locked = await client.query<SlotRow>(
             `SELECT id, practitioner_id, starts_at, ends_at, state,
@@ -123,6 +137,35 @@ export class PgNaiveHoldRepository implements NaiveHoldRepository {
              WHERE id = $1`,
             [input.slotId, input.serviceId, input.userId, input.holdExpiresAt],
           );
+        },
+        saveIdempotency: async (claim, body) => {
+          // The key is stored in this same transaction as the hold.
+          // Writing it before the hold would replay a failed hold as success.
+          // Writing it after commit would let a retry create a second hold.
+          await client.query('SAVEPOINT idempotency_insert');
+          try {
+            await client.query(
+              `INSERT INTO idempotency_keys (
+                 idempotency_key, endpoint, subject, request_hash, response_body
+               )
+               VALUES ($1, $2, $3, $4, $5::jsonb)`,
+              [
+                claim.key,
+                claim.endpoint,
+                claim.subject,
+                claim.requestHash,
+                JSON.stringify(body),
+              ],
+            );
+            await client.query('RELEASE SAVEPOINT idempotency_insert');
+            return null;
+          } catch (error) {
+            if (!isIdempotencyUnique(error)) {
+              throw error;
+            }
+            await client.query('ROLLBACK TO SAVEPOINT idempotency_insert');
+            return readIdempotency(client, claim);
+          }
         },
       });
       await client.query('COMMIT');
@@ -160,6 +203,41 @@ function windowFromRow(row: WindowRow): WorkingWindow {
 function clockMinutes(value: string): number {
   const [hour, minute] = value.split(':');
   return Number(hour) * 60 + Number(minute);
+}
+
+function idempotencyLockName(claim: IdempotencyClaim): string {
+  return `${claim.endpoint}\n${claim.subject}\n${claim.key}`;
+}
+
+async function readIdempotency(
+  client: pg.Client,
+  claim: IdempotencyClaim,
+): Promise<StoredIdempotency | null> {
+  const existing = await client.query<{
+    request_hash: string;
+    response_body: unknown;
+  }>(
+    `SELECT request_hash, response_body
+     FROM idempotency_keys
+     WHERE idempotency_key = $1 AND endpoint = $2 AND subject = $3`,
+    [claim.key, claim.endpoint, claim.subject],
+  );
+  const stored = existing.rows[0];
+  if (!stored) {
+    return null;
+  }
+  return { requestHash: stored.request_hash, body: stored.response_body };
+}
+
+function isIdempotencyUnique(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'code' in error &&
+    (error as { code?: unknown }).code === '23505' &&
+    (error as { constraint?: unknown }).constraint ===
+      'idempotency_keys_identity_unique'
+  );
 }
 
 function slotFromRow(row: SlotRow): HoldSlot {

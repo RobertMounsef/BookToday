@@ -77,6 +77,7 @@ export async function prepareHold(
   repo: NaiveHoldRepository,
   request: HoldRequest,
   now: Date,
+  options?: { skipAvailability?: boolean },
 ): Promise<HoldSlot> {
   const schedule = await repo.loadSchedule(
     request.practitionerId,
@@ -99,7 +100,7 @@ export async function prepareHold(
         : (DETAILS.slot_unavailable ?? 'Request failed'),
     );
   }
-  if (!isHoldable(slot, now)) {
+  if (!options?.skipAvailability && !isHoldable(slot, now)) {
     throw new DomainError(
       'slot_unavailable',
       DETAILS.slot_unavailable ?? 'That time is no longer available.',

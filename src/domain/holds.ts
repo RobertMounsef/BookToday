@@ -5,11 +5,11 @@ import { DomainError } from './errors';
 import {
   createNaiveHold,
   visibleRacePause,
-  type Hold,
   type HoldRequest,
 } from './naiveHolds';
 import {
   createProtectedHold,
+  type HoldDecision,
   type ProtectedHoldRepository,
 } from './protectedHolds';
 
@@ -23,7 +23,11 @@ export class HoldsService {
     private readonly pause: () => Promise<void> = visibleRacePause,
   ) {}
 
-  async createHold(actor: Actor, request: HoldRequest): Promise<Hold> {
+  async createHold(
+    actor: Actor,
+    request: HoldRequest,
+    idempotencyKey?: string,
+  ): Promise<HoldDecision> {
     if (actor.id.length === 0) {
       throw new DomainError(
         'unauthorized',
@@ -31,14 +35,23 @@ export class HoldsService {
       );
     }
     if (this.locking === 'naive') {
-      return createNaiveHold(
-        this.holds,
-        actor,
-        request,
-        this.now(),
-        this.pause,
-      );
+      return {
+        hold: await createNaiveHold(
+          this.holds,
+          actor,
+          request,
+          this.now(),
+          this.pause,
+        ),
+        replayed: false,
+      };
     }
-    return createProtectedHold(this.holds, actor, request, this.now());
+    return createProtectedHold(
+      this.holds,
+      actor,
+      request,
+      this.now(),
+      idempotencyKey,
+    );
   }
 }
