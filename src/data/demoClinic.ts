@@ -3,6 +3,7 @@
 
 export const DEMO_TIME_ZONE = 'America/Toronto';
 export const DEMO_HORIZON_DAYS = 14;
+export const DEMO_SLOTS_PER_PRACTITIONER = 10;
 
 export const DEMO_PASSWORDS = {
   staff: 'demo-staff',

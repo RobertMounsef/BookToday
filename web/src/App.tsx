@@ -1,6 +1,11 @@
 import { useRef, useState } from 'react';
 import { clinicDayRange } from './clinicDay';
-import { DEMO_CLINIC_ID, DEMO_LOGINS, DEMO_SERVICES } from './demoClinic';
+import {
+  DEMO_CLINIC_ID,
+  DEMO_LOGINS,
+  DEMO_SERVICES,
+  DEMO_VISIBLE_SLOTS,
+} from './demoClinic';
 import { reuseOrCreate } from './submitKey';
 import { roleOf } from './tokenRole';
 
@@ -109,7 +114,7 @@ export function App() {
     url.searchParams.set('to', to.toISOString());
     const result = await callApi(`${url.pathname}${url.search}`, token);
     const body = result.body as { slots?: Slot[] };
-    setSlots(body.slots ?? []);
+    setSlots((body.slots ?? []).slice(0, DEMO_VISIBLE_SLOTS));
   }
 
   function resetBooking() {

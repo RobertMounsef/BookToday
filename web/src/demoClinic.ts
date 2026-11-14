@@ -1,4 +1,5 @@
 export const DEMO_CLINIC_ID = '10000000-0000-4000-8000-000000000001';
+export const DEMO_VISIBLE_SLOTS = 10;
 
 export const DEMO_SERVICES = [
   { id: '20000000-0000-4000-8000-000000000001', name: 'Intake' },
