@@ -222,8 +222,6 @@ export function App() {
     <main>
       <h1>BookToday</h1>
       <p className="note">A test page for the booking API.</p>
-      {error ? <p className="error">{error}</p> : null}
-      {message ? <p>{message}</p> : null}
       {!token ? (
         <section>
           <button type="button" onClick={() => void login('patient')}>
@@ -322,6 +320,8 @@ export function App() {
           ) : null}
         </section>
       ) : null}
+      {error ? <p className="error">{error}</p> : null}
+      {message ? <p>{message}</p> : null}
     </main>
   );
 }
