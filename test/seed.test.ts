@@ -16,7 +16,7 @@ describe('seedDemoClinic', () => {
       async () => 'stored-hash',
     );
 
-    expect(result.slots).toBe(30);
+    expect(result.slots).toBe(350);
     expect(calls.length).toBeGreaterThan(0);
     expect(calls.every((call) => call.sql.includes('ON CONFLICT'))).toBe(true);
     expect(calls.some((call) => call.params.includes('demo-staff'))).toBe(

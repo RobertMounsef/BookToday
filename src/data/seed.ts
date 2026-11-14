@@ -2,7 +2,6 @@ import pg from 'pg';
 import { hashPassword } from '../domain/password';
 import {
   DEMO_HORIZON_DAYS,
-  DEMO_SLOTS_PER_PRACTITIONER,
   DEMO_TIME_ZONE,
   buildSlots,
   demoClinic,
@@ -107,7 +106,7 @@ export async function seedDemoClinic(
       from: now,
       days: DEMO_HORIZON_DAYS,
       timeZone: DEMO_TIME_ZONE,
-    }).slice(0, DEMO_SLOTS_PER_PRACTITIONER);
+    });
     slots += drafts.length;
     await insertSlots(db, practitioner.id, drafts);
   }
