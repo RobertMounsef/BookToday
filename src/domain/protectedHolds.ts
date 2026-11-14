@@ -5,9 +5,11 @@ import { DomainError } from './errors';
 import {
   HOLD_TTL_MS,
   holdRecord,
+  isHoldable,
   prepareHold,
   type Hold,
   type HoldRequest,
+  type HoldSlot,
   type NaiveHoldRepository,
 } from './naiveHolds';
 import { hashRequestBody } from './requestHash';
@@ -21,6 +23,11 @@ export type IdempotencyClaim = {
   requestHash: string;
 };
 
+export type StoredIdempotency = {
+  requestHash: string;
+  body: unknown;
+};
+
 export type HoldLockResult =
   | { kind: 'held' }
   | { kind: 'unavailable' }
@@ -32,15 +39,27 @@ export type HoldDecision = {
   replayed: boolean;
 };
 
+export interface HoldWrite {
+  slotId: string;
+  serviceId: string;
+  userId: string;
+  holdExpiresAt: Date;
+}
+
+// The data layer opens the transaction. The domain decides holdability and replay.
+export interface HoldSession {
+  lockIdempotency(claim: IdempotencyClaim): Promise<void>;
+  readIdempotency(claim: IdempotencyClaim): Promise<StoredIdempotency | null>;
+  lockSlot(slotId: string): Promise<HoldSlot | null>;
+  writeHold(input: HoldWrite): Promise<void>;
+  saveIdempotency(
+    claim: IdempotencyClaim,
+    body: unknown,
+  ): Promise<StoredIdempotency | null>;
+}
+
 export interface ProtectedHoldRepository extends NaiveHoldRepository {
-  holdWithLock(input: {
-    slotId: string;
-    serviceId: string;
-    userId: string;
-    holdExpiresAt: Date;
-    now: Date;
-    idempotency?: IdempotencyClaim;
-  }): Promise<HoldLockResult>;
+  transaction<T>(run: (session: HoldSession) => Promise<T>): Promise<T>;
 }
 
 export function isExclusionViolation(error: unknown): boolean {
@@ -50,6 +69,12 @@ export function isExclusionViolation(error: unknown): boolean {
     'code' in error &&
     (error as { code?: unknown }).code === '23P01'
   );
+}
+
+class IdempotencyConflict extends Error {
+  constructor(readonly stored: StoredIdempotency) {
+    super('idempotency conflict');
+  }
 }
 
 export function claimFor(
@@ -85,6 +110,19 @@ export function holdFromStored(body: unknown): Hold {
   };
 }
 
+function fromStored(
+  existing: StoredIdempotency | null,
+  claim: IdempotencyClaim,
+): HoldLockResult | null {
+  if (!existing) {
+    return null;
+  }
+  if (existing.requestHash !== claim.requestHash) {
+    return { kind: 'reuse' };
+  }
+  return { kind: 'replay', body: existing.body };
+}
+
 export async function createProtectedHold(
   repo: ProtectedHoldRepository,
   actor: Actor,
@@ -96,17 +134,50 @@ export async function createProtectedHold(
     skipAvailability: true,
   });
   const holdExpiresAt = new Date(now.getTime() + HOLD_TTL_MS);
+  const claim =
+    idempotencyKey && idempotencyKey.length > 0
+      ? claimFor(actor, request, idempotencyKey)
+      : undefined;
   try {
-    const result = await repo.holdWithLock({
-      slotId: slot.id,
-      serviceId: request.serviceId,
-      userId: actor.id,
-      holdExpiresAt,
-      now,
-      idempotency:
-        idempotencyKey && idempotencyKey.length > 0
-          ? claimFor(actor, request, idempotencyKey)
-          : undefined,
+    const result = await repo.transaction(async (session) => {
+      if (claim) {
+        await session.lockIdempotency(claim);
+        const replay = fromStored(await session.readIdempotency(claim), claim);
+        if (replay) {
+          return replay;
+        }
+      }
+      const locked = await session.lockSlot(slot.id);
+      if (claim) {
+        const replay = fromStored(await session.readIdempotency(claim), claim);
+        if (replay) {
+          return replay;
+        }
+      }
+      if (!locked || !isHoldable(locked, now)) {
+        return { kind: 'unavailable' as const };
+      }
+      await session.writeHold({
+        slotId: slot.id,
+        serviceId: request.serviceId,
+        userId: actor.id,
+        holdExpiresAt,
+      });
+      if (claim) {
+        const conflict = await session.saveIdempotency(claim, {
+          id: locked.id,
+          practitionerId: locked.practitionerId,
+          serviceId: request.serviceId,
+          startsAt: locked.startsAt.toISOString(),
+          endsAt: locked.endsAt.toISOString(),
+          holdExpiresAt: holdExpiresAt.toISOString(),
+          state: 'held',
+        });
+        if (conflict) {
+          throw new IdempotencyConflict(conflict);
+        }
+      }
+      return { kind: 'held' as const };
     });
     if (result.kind === 'replay') {
       return { hold: holdFromStored(result.body), replayed: true };
@@ -124,6 +195,15 @@ export async function createProtectedHold(
       );
     }
   } catch (error) {
+    if (error instanceof IdempotencyConflict) {
+      if (!claim || error.stored.requestHash !== claim.requestHash) {
+        throw new DomainError(
+          'idempotency_key_reuse',
+          'This Idempotency-Key was already used with a different body.',
+        );
+      }
+      return { hold: holdFromStored(error.stored.body), replayed: true };
+    }
     if (error instanceof DomainError) {
       throw error;
     }
