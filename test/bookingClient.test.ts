@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { Hs256Tokens } from '../src/domain/tokens';
-import { clinicDayRange } from '../web/src/clinicDay';
+import { allAppointmentsRange, clinicDayRange } from '../web/src/clinicDay';
 import { formatClinicRange, formatClinicTime } from '../web/src/formatWhen';
+import {
+  patientName,
+  practitionerName,
+  serviceName,
+} from '../web/src/demoClinic';
 import { reuseOrCreate } from '../web/src/submitKey';
 import { roleOf } from '../web/src/tokenRole';
 
@@ -40,5 +45,27 @@ describe('test page helpers', () => {
     const range = clinicDayRange(new Date('2026-11-14T15:00:00.000Z'));
     expect(range.from.toISOString()).toBe('2026-11-14T05:00:00.000Z');
     expect(range.to.toISOString()).toBe('2026-11-15T05:00:00.000Z');
+  });
+
+  it('names the seeded patients', () => {
+    expect(patientName('40000000-0000-4000-8000-000000000002')).toBe('Ada');
+    expect(patientName('40000000-0000-4000-8000-000000000003')).toBe('Ben');
+    expect(serviceName('20000000-0000-4000-8000-000000000001')).toBe('Intake');
+    expect(serviceName('20000000-0000-4000-8000-000000000002')).toBe(
+      'Follow-up',
+    );
+    expect(serviceName('20000000-0000-4000-8000-000000000003')).toBe(
+      'Consultation',
+    );
+    expect(practitionerName('30000000-0000-4000-8000-000000000001')).toBe(
+      'Nora Chen',
+    );
+  });
+
+  it('asks for every appointment in a one-year window around now', () => {
+    const now = new Date('2026-11-15T18:00:00.000Z');
+    const range = allAppointmentsRange(now);
+    expect(range.from.toISOString()).toBe('2025-11-15T18:00:00.000Z');
+    expect(range.to.toISOString()).toBe('2027-11-15T18:00:00.000Z');
   });
 });

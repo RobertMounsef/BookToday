@@ -1,11 +1,14 @@
 import { useRef, useState } from 'react';
-import { clinicDayRange } from './clinicDay';
+import { allAppointmentsRange } from './clinicDay';
 import { formatClinicRange, formatClinicTime } from './formatWhen';
 import {
   DEMO_CLINIC_ID,
   DEMO_LOGINS,
   DEMO_SERVICES,
   DEMO_VISIBLE_SLOTS,
+  patientName,
+  practitionerName,
+  serviceName,
 } from './demoClinic';
 import { reuseOrCreate } from './submitKey';
 import { roleOf } from './tokenRole';
@@ -20,6 +23,8 @@ type Appointment = {
   state: 'booked' | 'cancelled';
   version: number;
   patientId: string;
+  practitionerId: string;
+  serviceId: string;
 };
 
 type Problem = { detail?: string };
@@ -50,7 +55,7 @@ export function App() {
   const [startsAt, setStartsAt] = useState<string | null>(null);
   const [hold, setHold] = useState<Hold | null>(null);
   const [appointment, setAppointment] = useState<Appointment | null>(null);
-  const [today, setToday] = useState<Appointment[]>([]);
+  const [appointments, setAppointments] = useState<Appointment[]>([]);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const holdKey = useRef<string | null>(null);
@@ -75,7 +80,7 @@ export function App() {
     setToken(body.accessToken);
     setMessage(kind === 'staff' ? 'Signed in as staff.' : 'Signed in as Ada.');
     if (kind === 'staff') {
-      await loadToday(body.accessToken);
+      await loadAppointments(body.accessToken);
     }
   }
 
@@ -198,12 +203,12 @@ export function App() {
     setAppointment(cancelled);
     setMessage('Appointment cancelled.');
     if (role === 'staff') {
-      await loadToday(token);
+      await loadAppointments(token);
     }
   }
 
-  async function loadToday(accessToken: string) {
-    const range = clinicDayRange(new Date());
+  async function loadAppointments(accessToken: string) {
+    const range = allAppointmentsRange(new Date());
     const url = new URL('/v1/appointments', window.location.origin);
     url.searchParams.set('from', range.from.toISOString());
     url.searchParams.set('to', range.to.toISOString());
@@ -216,13 +221,17 @@ export function App() {
       setError(body.detail ?? 'Could not load appointments.');
       return;
     }
-    setToday(body.appointments ?? []);
+    setAppointments(
+      (body.appointments ?? []).filter((item) => item.state === 'booked'),
+    );
   }
 
   return (
     <main>
       <h1>BookToday</h1>
-      <p className="note">A test page for the booking API.</p>
+      <p className="note">
+        A test page for the booking API. <a href="#checks">Open the checks</a>
+      </p>
       {!token ? (
         <section>
           <button type="button" onClick={() => void login('patient')}>
@@ -300,26 +309,21 @@ export function App() {
       ) : null}
       {role === 'staff' ? (
         <section>
-          <h2>Today</h2>
+          <h2>Appointments</h2>
           <ul>
-            {today.map((item) => (
+            {appointments.map((item) => (
               <li key={item.id}>
-                {formatClinicTime(item.startsAt)} {item.state} version{' '}
-                {item.version}{' '}
-                {item.state === 'booked' ? (
-                  <button
-                    type="button"
-                    onClick={() => void cancelAppointment(item)}
-                  >
-                    Cancel
-                  </button>
-                ) : null}
+                {`${formatClinicTime(item.startsAt)}, ${serviceName(item.serviceId)} with ${practitionerName(item.practitionerId)}, booked by ${patientName(item.patientId)} `}
+                <button
+                  type="button"
+                  onClick={() => void cancelAppointment(item)}
+                >
+                  Cancel
+                </button>
               </li>
             ))}
           </ul>
-          {today.length === 0 ? (
-            <p>No appointments in today&apos;s window.</p>
-          ) : null}
+          {appointments.length === 0 ? <p>No appointments.</p> : null}
         </section>
       ) : null}
       {error ? <p className="error">{error}</p> : null}
