@@ -9,6 +9,7 @@ import {
   serviceName,
 } from './demoClinic';
 import { formatClinicTime } from './formatWhen';
+import { raceVerdict } from './raceVerdict';
 
 type Problem = { code?: string; detail?: string };
 type Appointment = {
@@ -198,7 +199,7 @@ async function checkHidden(saved: SavedBooking): Promise<CheckLine> {
   );
 }
 
-async function checkStaff(): Promise<CheckLine> {
+async function checkStaff(appointmentId: string): Promise<CheckLine> {
   const staff = await signIn(
     DEMO_LOGINS.staff.email,
     DEMO_LOGINS.staff.password,
@@ -224,12 +225,14 @@ async function checkStaff(): Promise<CheckLine> {
     appointments.length > rows.length
       ? `\nand ${appointments.length - rows.length} more`
       : '';
+  const listed = rows.join('\n');
+  const found = appointments.some((item) => item.id === appointmentId);
   return line(
     'Staff list',
-    true,
-    appointments.length === 0
-      ? '200. No booked appointments.'
-      : `200. ${appointments.length} booked.\n${rows.join('\n')}${extra}`,
+    found,
+    found
+      ? `200. Appointment ${appointmentId} is on the staff list.\n${listed}${extra}`
+      : `The staff list did not include ${appointmentId}.\n${listed || 'No booked appointments.'}${extra}`,
   );
 }
 
@@ -255,28 +258,11 @@ async function checkCancel(saved: SavedBooking): Promise<CheckLine> {
 }
 
 function describeRace(output: string): CheckLine {
-  const created = /status 201: (\d+)/.exec(output);
-  const held = /held rows: (\d+)/.exec(output);
-  const createdCount = created ? Number(created[1]) : 0;
-  const heldCount = held ? Number(held[1]) : null;
-  if (createdCount === 1 && heldCount === 1) {
-    return line(
-      '50 holds at once',
-      true,
-      `Protected. One caller got 201 and the other forty-nine were rejected. One held row.\n${output}`,
-    );
-  }
-  if (createdCount > 1 && heldCount === 1) {
-    return line(
-      '50 holds at once',
-      true,
-      `Naive. ${createdCount} callers got 201. One held row is left.\n${output}`,
-    );
-  }
+  const verdict = raceVerdict(output);
   return line(
     '50 holds at once',
-    false,
-    output || 'The race script produced no output.',
+    verdict.ok,
+    verdict.ok ? `${verdict.summary}\n${output}` : verdict.summary,
   );
 }
 
@@ -384,7 +370,7 @@ export function Checks() {
         setLines([...next]);
         next.push(await checkHidden(booked.saved));
         setLines([...next]);
-        next.push(await checkStaff());
+        next.push(await checkStaff(booked.saved.appointmentId));
         setLines([...next]);
         const cancelled = await checkCancel(booked.saved);
         if (cancelled.ok) {
@@ -411,8 +397,9 @@ export function Checks() {
     <main>
       <h1>BookToday checks</h1>
       <p className="note">
-        Sign in, then press a button. Each one calls the API and prints the
-        status. <a href="#">Back to booking</a>
+        Sign in to unlock the checks. Each check signs in as the account it
+        needs. Ada books, Ben reads that appointment, and staff lists it.{' '}
+        <a href="#">Back to booking</a>
       </p>
       {!who ? (
         <section>
@@ -440,7 +427,10 @@ export function Checks() {
         </section>
       ) : (
         <section>
-          <p>Signed in as {who}.</p>
+          <p>
+            Unlocked as {who}. The buttons still sign in as Ada, Ben, or staff
+            on their own.
+          </p>
           <button type="button" disabled={busy} onClick={() => void runAll()}>
             Run all except the race
           </button>
@@ -471,8 +461,8 @@ export function Checks() {
           </button>
           <button
             type="button"
-            disabled={busy}
-            onClick={() => void run(checkStaff)}
+            disabled={busy || !saved}
+            onClick={() => void run(() => checkStaff(saved!.appointmentId))}
           >
             Show the staff list
           </button>
@@ -499,8 +489,8 @@ export function Checks() {
           </button>
           <p className="note">
             This uses the same script as <code>npm.cmd run race:holds</code>.
-            Protected mode prints one 201 and forty-nine 409s. Naive mode prints
-            many 201s. Either way, one held row is left. Switch mode by
+            Protected mode prints one 201, forty-nine 409s, and one held row.
+            Naive mode prints fifty 201s and one held row. Switch mode by
             restarting Docker with <code>HOLDS_LOCKING</code>.
           </p>
           <h2>Restart</h2>
