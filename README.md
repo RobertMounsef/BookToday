@@ -45,7 +45,7 @@ npm install
 docker compose up --build
 ```
 
-Wait for `BookToday API listening on port 3000`. Startup waits for Postgres, runs pending migrations, then seeds the demo clinic. A second start does not duplicate that data.
+Wait for `BookToday API listening on port 3000`. Startup waits for Postgres, runs pending migrations, then seeds the demo clinic. A second start does not duplicate that data. The same command starts the notification worker. A booking response does not call the provider.
 
 `docker compose down` stops the stack and keeps the `booktoday-pg` volume. `docker compose down -v` deletes the volume.
 

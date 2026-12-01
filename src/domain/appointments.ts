@@ -3,6 +3,11 @@
 import type { Actor } from './actor';
 import { DomainError } from './errors';
 import {
+  cancellationDraft,
+  confirmationDraft,
+  type NotificationDraft,
+} from './outbox';
+import {
   IdempotencyConflict,
   isExclusionViolation,
   type HoldSession,
@@ -44,20 +49,21 @@ export interface BookingSession extends HoldSession {
     serviceId: string;
   }): Promise<{ id: string; version: number }>;
   markSlotBooked(slotId: string): Promise<void>;
+  insertNotification(draft: NotificationDraft): Promise<void>;
 }
 
 export interface ConfirmRepository {
   book<T>(run: (session: BookingSession) => Promise<T>): Promise<T>;
 }
 
-// A later issue writes the notification outbox from here.
-// This issue does not call a provider or insert a notifications row.
+// The outbox row is inserted in the booking transaction.
+// This hook does not call a provider.
 export function recordConfirmationNotification(appointment: Appointment): void {
   void appointment;
 }
 
-// A later issue sends the cancellation notice from here.
-// This issue does not send SMS or email.
+// The cancellation row is inserted in the cancel transaction.
+// This hook does not call a provider.
 export function recordCancellationNotice(appointment: Appointment): void {
   void appointment;
 }
@@ -82,7 +88,11 @@ export interface AppointmentRecords {
   findById(id: string): Promise<Appointment | null>;
   listBetween(from: Date, to: Date): Promise<Appointment[]>;
   // Zero rows means the version did not match. The row is left unchanged.
-  cancel(input: { id: string; version: number }): Promise<Appointment | null>;
+  cancel(input: {
+    id: string;
+    version: number;
+    notification: NotificationDraft;
+  }): Promise<Appointment | null>;
 }
 
 export class AppointmentsService {
@@ -186,6 +196,7 @@ export class AppointmentsService {
             throw new IdempotencyConflict(conflict);
           }
         }
+        await session.insertNotification(confirmationDraft(appointment));
         return { kind: 'confirmed', appointment };
       });
     } catch (error) {
@@ -258,7 +269,11 @@ export class AppointmentsService {
       throw new DomainError('not_found', 'Appointment not found.');
     }
     assertCanAct(actor, appointment);
-    const updated = await this.records.cancel({ id, version });
+    const updated = await this.records.cancel({
+      id,
+      version,
+      notification: cancellationDraft(appointment),
+    });
     if (!updated) {
       throw new DomainError(
         'stale_appointment',
