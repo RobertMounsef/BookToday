@@ -22,6 +22,7 @@ import {
   createAppointmentController,
   getAppointmentController,
   listAppointmentsController,
+  rescheduleAppointmentController,
 } from './appointmentsController';
 import { createTokenController } from './authController';
 import { correlationMiddleware } from './correlationMiddleware';
@@ -141,6 +142,11 @@ export function createApp(deps: AppDependencies = {}): express.Express {
       '/v1/appointments/:id',
       guard,
       cancelAppointmentController(deps.appointments),
+    );
+    app.post(
+      '/v1/appointments/:id/reschedule',
+      guard,
+      rescheduleAppointmentController(deps.appointments),
     );
   }
   if (deps.failedNotifications) {

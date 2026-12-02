@@ -11,7 +11,7 @@ import {
 export const CANCEL_APPOINTMENT_SQL = `UPDATE appointments
    SET state = 'cancelled',
        version = version + 1
-   WHERE id = $1 AND version = $2
+   WHERE id = $1 AND version = $2 AND state = 'booked'
    RETURNING id, time_slot_id`;
 
 type AppointmentRow = {

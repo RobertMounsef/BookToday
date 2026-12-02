@@ -9,6 +9,7 @@ import {
   type NotificationDraft,
 } from './outbox';
 import { DEFAULT_REMINDER_LEAD_MS, reminderDraft } from './reminders';
+import { runReschedule, type RescheduleRepository } from './reschedule';
 import {
   IdempotencyConflict,
   isExclusionViolation,
@@ -122,6 +123,7 @@ export class AppointmentsService {
     ) => void = recordCancellationNotice,
     private readonly reminderLeadMs = DEFAULT_REMINDER_LEAD_MS,
     private readonly reminderDemoDelayMs?: number,
+    private readonly rescheduler?: RescheduleRepository,
   ) {}
 
   async confirm(
@@ -307,6 +309,42 @@ export class AppointmentsService {
     }
     this.notifyCancellation(updated);
     return updated;
+  }
+
+  async reschedule(
+    actor: Actor,
+    id: string,
+    input: {
+      startsAt: Date;
+      version: number;
+      idempotencyKey: string;
+      correlationId?: string;
+    },
+  ): Promise<Appointment> {
+    const appointment = await this.records.findById(id);
+    if (!appointment) {
+      throw new DomainError('not_found', 'Appointment not found.');
+    }
+    assertCanAct(actor, appointment);
+    if (!this.rescheduler) {
+      throw new DomainError(
+        'internal_error',
+        'Reschedule repository is not configured.',
+      );
+    }
+    return runReschedule({
+      actor,
+      appointment,
+      startsAt: input.startsAt,
+      version: input.version,
+      idempotencyKey: input.idempotencyKey,
+      correlationId: input.correlationId,
+      now: this.now(),
+      reminderLeadMs: this.reminderLeadMs,
+      reminderDemoDelayMs: this.reminderDemoDelayMs,
+      canAct,
+      repo: this.rescheduler,
+    });
   }
 }
 
