@@ -1,4 +1,5 @@
 import type { ClaimedNotification, NotificationProvider } from './outbox';
+import { CircuitBreaker } from './circuitBreaker';
 import { planFailure, type DeliveryUpdate } from './providerRetry';
 
 export type ClaimBatch = {
@@ -12,18 +13,29 @@ export async function runWorker(input: {
   provider: NotificationProvider;
   sleep: (ms: number) => Promise<void>;
   shouldStop: () => boolean;
+  breaker?: CircuitBreaker;
 }): Promise<void> {
+  const breaker = input.breaker ?? new CircuitBreaker();
   while (!input.shouldStop()) {
+    if (!breaker.canCall()) {
+      await input.sleep(1000);
+      continue;
+    }
     let batch: ClaimBatch | undefined;
     try {
       batch = await input.claim();
       const now = new Date();
       const results: DeliveryUpdate[] = [];
       for (const row of batch.rows) {
+        if (!breaker.canCall()) {
+          break;
+        }
         try {
           await input.provider.send(row);
+          breaker.recordSuccess();
           results.push({ id: row.id, outcome: 'sent' });
         } catch (error) {
+          const opened = breaker.recordFailure();
           results.push(
             planFailure(
               row.id,
@@ -32,6 +44,9 @@ export async function runWorker(input: {
               now,
             ),
           );
+          if (opened) {
+            console.error('Provider circuit opened');
+          }
         }
       }
       await batch.finish(results);
