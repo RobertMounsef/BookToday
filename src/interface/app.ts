@@ -8,6 +8,7 @@ import type { AuthService } from '../domain/auth';
 import type { DiscoveryService } from '../domain/discovery';
 import { DomainError } from '../domain/errors';
 import type { FailedNotificationsService } from '../domain/failedNotifications';
+import type { HealthService } from '../domain/health';
 import type { HoldsService } from '../domain/holds';
 import {
   DEFAULT_DISCOVERY_RATE_LIMIT_PER_MIN,
@@ -27,6 +28,7 @@ import {
   createPractitionerController,
 } from './discoveryController';
 import { createHoldController } from './holdsController';
+import { livenessController, readinessController } from './healthController';
 import {
   getFailedNotificationController,
   listFailedNotificationsController,
@@ -44,6 +46,7 @@ export type AppDependencies = {
   discovery?: DiscoveryService;
   auth?: AuthService;
   tokens?: Hs256Tokens;
+  health?: HealthService;
   holdRateLimit?: RateLimiter;
   discoveryRateLimit?: RateLimiter;
 };
@@ -62,6 +65,9 @@ export function createApp(deps: AppDependencies = {}): express.Express {
       validateSecurity: false,
     }),
   );
+
+  app.get('/healthz', livenessController());
+  app.get('/readyz', readinessController(deps.health));
 
   if (deps.auth) {
     app.post('/v1/auth/token', createTokenController(deps.auth));

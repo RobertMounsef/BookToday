@@ -4,6 +4,7 @@ import { PgAppointmentRepository } from './data/pgAppointmentRepository';
 import { PgDiscoveryRepository } from './data/pgDiscoveryRepository';
 import { PgNaiveHoldRepository } from './data/pgNaiveHoldRepository';
 import { PgNotificationRepository } from './data/pgNotificationRepository';
+import { PgReadinessStore, readMigrationFiles } from './data/pgReadinessStore';
 import { runPendingMigrations } from './data/migrate';
 import { seedDemoClinicFromUrl } from './data/seed';
 import { PgUserRepository } from './data/pgUserRepository';
@@ -14,6 +15,7 @@ import {
   recordConfirmationNotification,
 } from './domain/appointments';
 import { FailedNotificationsService } from './domain/failedNotifications';
+import { HealthService } from './domain/health';
 import { reminderDemoDelayMs, reminderLeadMs } from './domain/reminders';
 import { AuthService } from './domain/auth';
 import { DiscoveryService } from './domain/discovery';
@@ -51,6 +53,10 @@ async function main(): Promise<void> {
     ),
     auth: new AuthService(new PgUserRepository(config.databaseUrl), tokens),
     tokens,
+    health: new HealthService(
+      new PgReadinessStore(config.databaseUrl),
+      readMigrationFiles,
+    ),
     holdRateLimit: new RateLimiter({ limit: config.holdRateLimitPerMin }),
     discoveryRateLimit: new RateLimiter({
       limit: config.discoveryRateLimitPerMin,

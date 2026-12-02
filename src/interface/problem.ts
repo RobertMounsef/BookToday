@@ -19,6 +19,7 @@ const STATUS_FOR_CODE: Record<ProblemCode, number> = {
   start_not_on_boundary: 422,
   idempotency_key_reuse: 422,
   rate_limited: 429,
+  service_unavailable: 503,
   internal_error: 500,
 };
 
@@ -33,6 +34,7 @@ const TITLES: Record<number, string> = {
   422: 'Unprocessable Entity',
   429: 'Too Many Requests',
   500: 'Internal Server Error',
+  503: 'Service Unavailable',
 };
 
 export function sendProblem(
@@ -102,6 +104,9 @@ function codeFor(err: unknown, status: number): ProblemCode {
 function detailOf(err: unknown, status: number): string {
   // 500 responses stay generic so SQL text, file paths, and stack traces never leave the process.
   // A domain code chooses the status. The message text is not parsed for SQL.
+  if (status === 503) {
+    return 'Service is not ready.';
+  }
   if (status >= 500) {
     return 'Internal server error';
   }

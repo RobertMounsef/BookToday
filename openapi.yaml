@@ -7,8 +7,7 @@ info:
     A hold lasts 10 minutes. A token lasts 30 minutes and carries `sub`, `iss`, `aud`,
     `exp`, `jti`, `role` (`patient` or `staff`), and `clinic_id`.
 
-    This contract does not yet include `preferredChannel`,
-    health endpoints, or reschedule.
+    This contract does not yet include `preferredChannel` or reschedule.
 
     Errors use RFC 9457 `application/problem+json`. Every error has a stable `code`
     and a `correlationId`. The correlation id is a placeholder until request logging exists.
@@ -25,6 +24,7 @@ info:
     - `idempotency_key_reuse` (422) — same Idempotency-Key with a different body
     - `rate_limited` (429) — caller or IP exceeded the per-minute request limit
     - `internal_error` (500) — an unexpected failure; the response has no stack trace
+    - `service_unavailable` (503) — database unreachable or migrations still pending
 
     A missing `Idempotency-Key` is 400 `invalid_request`, not 422. The header is required by
     this contract, so a request without it fails OpenAPI validation before business logic.
@@ -40,6 +40,8 @@ servers:
   - url: /
     description: The host the client was configured with. Paths are absolute from that host.
 tags:
+  - name: health
+    description: Liveness and readiness probes
   - name: auth
     description: Token issuance
   - name: discovery
@@ -53,6 +55,42 @@ tags:
 security:
   - bearerAuth: []
 paths:
+  /healthz:
+    get:
+      operationId: getLiveness
+      tags: [health]
+      summary: Liveness probe
+      description: Public. Returns 200 when the Node process is running.
+      security: []
+      responses:
+        '200':
+          description: Process is up.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthStatus'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+  /readyz:
+    get:
+      operationId: getReadiness
+      tags: [health]
+      summary: Readiness probe
+      description: |
+        Public. Returns 200 only when Postgres is reachable and every migration in
+        `migrations/` has been applied. Otherwise returns 503 (`service_unavailable`).
+      security: []
+      responses:
+        '200':
+          description: Database is reachable and migrations are applied.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReadinessStatus'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
   /v1/auth/token:
     post:
       operationId: createToken
@@ -554,6 +592,19 @@ components:
             detail: Too many requests. Please wait before trying again.
             code: rate_limited
             correlationId: pending
+    ServiceUnavailable:
+      description: Database is unreachable or migrations are still pending (`service_unavailable`).
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: about:blank
+            title: Service Unavailable
+            status: 503
+            detail: Service is not ready.
+            code: service_unavailable
+            correlationId: pending
   schemas:
     Problem:
       type: object
@@ -571,6 +622,7 @@ components:
         - start_not_on_boundary
         - idempotency_key_reuse
         - rate_limited
+        - service_unavailable
         - internal_error
       required: [type, title, status, code, correlationId]
       properties:
@@ -813,3 +865,17 @@ components:
         createdAt:
           type: string
           format: date-time
+    HealthStatus:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [ok]
+    ReadinessStatus:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [ready]
