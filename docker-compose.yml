@@ -28,6 +28,8 @@ services:
       DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
       JWT_SECRET: ${JWT_SECRET}
       HOLDS_LOCKING: ${HOLDS_LOCKING:-protected}
+      REMINDER_LEAD_MS: ${REMINDER_LEAD_MS:-86400000}
+      REMINDER_DEMO_DELAY_MS: ${REMINDER_DEMO_DELAY_MS:-}
     ports:
       - '${PORT}:${PORT}'
     depends_on:
@@ -51,6 +53,7 @@ services:
       NODE_ENV: production
       DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
       PROVIDER_URL: ${PROVIDER_URL:-http://provider:4000}
+      REMINDER_DROP_BEFORE_MS: ${REMINDER_DROP_BEFORE_MS:-3600000}
     depends_on:
       db:
         condition: service_healthy

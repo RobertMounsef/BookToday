@@ -9,8 +9,10 @@ import { PgUserRepository } from './data/pgUserRepository';
 import { pingPostgres, waitForPostgres } from './data/waitForPostgres';
 import {
   AppointmentsService,
+  recordCancellationNotice,
   recordConfirmationNotification,
 } from './domain/appointments';
+import { reminderDemoDelayMs, reminderLeadMs } from './domain/reminders';
 import { AuthService } from './domain/auth';
 import { DiscoveryService } from './domain/discovery';
 import { HoldsService } from './domain/holds';
@@ -37,6 +39,9 @@ async function main(): Promise<void> {
       () => new Date(),
       recordConfirmationNotification,
       new PgAppointmentRepository(config.databaseUrl),
+      recordCancellationNotice,
+      reminderLeadMs(),
+      reminderDemoDelayMs(),
     ),
     auth: new AuthService(new PgUserRepository(config.databaseUrl), tokens),
     tokens,

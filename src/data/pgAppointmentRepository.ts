@@ -3,7 +3,10 @@
 import pg from 'pg';
 import type { Appointment, AppointmentRecords } from '../domain/appointments';
 import type { NotificationDraft } from '../domain/outbox';
-import { insertNotification } from './pgNotificationRepository';
+import {
+  DROP_PENDING_REMINDERS_SQL,
+  insertNotification,
+} from './pgNotificationRepository';
 
 export const CANCEL_APPOINTMENT_SQL = `UPDATE appointments
    SET state = 'cancelled',
@@ -113,6 +116,7 @@ export async function cancelInTransaction(
      WHERE id = $1 AND state = 'booked'`,
     [row.time_slot_id],
   );
+  await client.query(DROP_PENDING_REMINDERS_SQL, [input.id]);
   await insertNotification(client, input.notification);
   const loaded = await client.query<AppointmentRow>(
     `${SELECT_APPOINTMENT} WHERE appointment.id = $1`,

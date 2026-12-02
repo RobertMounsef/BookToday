@@ -3,6 +3,7 @@ import { PgNotificationRepository } from './data/pgNotificationRepository';
 import { httpProvider } from './domain/httpProvider';
 import type { NotificationProvider } from './domain/outbox';
 import { redactWorkerError, runWorker } from './domain/workerLoop';
+import { reminderDropBeforeMs } from './domain/reminders';
 
 function databaseUrl(): string {
   const url = process.env.DATABASE_URL ?? '';
@@ -45,6 +46,7 @@ async function main(): Promise<void> {
     provider: providerFromEnv(),
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     shouldStop: () => stopped,
+    dropBeforeMs: reminderDropBeforeMs(),
   });
 }
 
