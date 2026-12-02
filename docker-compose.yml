@@ -29,6 +29,7 @@ services:
       JWT_SECRET: ${JWT_SECRET}
       HOLDS_LOCKING: ${HOLDS_LOCKING:-protected}
       REMINDER_LEAD_MS: ${REMINDER_LEAD_MS:-86400000}
+      REMINDER_DEMO_DELAY_MS: ${REMINDER_DEMO_DELAY_MS:-}
     ports:
       - '${PORT}:${PORT}'
     depends_on:

@@ -33,6 +33,12 @@ export const DROP_NOTIFICATION_SQL = `UPDATE notifications
 SET status = 'dropped'
 WHERE id = $1 AND status = 'pending'`;
 
+export const DROP_PENDING_REMINDERS_SQL = `UPDATE notifications
+SET status = 'dropped'
+WHERE appointment_id = $1
+  AND status = 'pending'
+  AND payload->>'kind' = 'reminder'`;
+
 export const FAIL_NOTIFICATION_SQL = `UPDATE notifications
 SET status = 'failed',
     attempt_count = LEAST(attempt_count + 1, 6),

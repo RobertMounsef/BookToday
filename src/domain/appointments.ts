@@ -118,6 +118,7 @@ export class AppointmentsService {
       appointment: Appointment,
     ) => void = recordCancellationNotice,
     private readonly reminderLeadMs = DEFAULT_REMINDER_LEAD_MS,
+    private readonly reminderDemoDelayMs?: number,
   ) {}
 
   async confirm(
@@ -200,7 +201,10 @@ export class AppointmentsService {
         }
         await session.insertNotification(confirmationDraft(appointment));
         await session.insertNotification(
-          reminderDraft(appointment, this.reminderLeadMs),
+          reminderDraft(appointment, this.reminderLeadMs, {
+            now: this.now(),
+            demoDelayMs: this.reminderDemoDelayMs,
+          }),
         );
         return { kind: 'confirmed', appointment };
       });

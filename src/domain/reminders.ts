@@ -34,20 +34,41 @@ export function reminderDropBeforeMs(
   );
 }
 
+// Unset keeps the real 24-hour lead. A number, including 0, schedules from now.
+export function reminderDemoDelayMs(
+  env: NodeJS.ProcessEnv = process.env,
+): number | undefined {
+  const value = env.REMINDER_DEMO_DELAY_MS;
+  if (value === undefined || value.trim() === '') {
+    return undefined;
+  }
+  return reminderMillis(value, 0);
+}
+
 export function reminderDraft(
   appointment: { id: string; startsAt: Date },
   leadMs: number,
+  timing?: { now: Date; demoDelayMs?: number },
 ): NotificationDraft {
+  const demoDelayMs = timing?.demoDelayMs;
+  const now = timing?.now ?? new Date();
+  const payload: Record<string, unknown> = {
+    kind: 'reminder',
+    appointmentId: appointment.id,
+    startsAt: appointment.startsAt.toISOString(),
+  };
+  if (demoDelayMs === 0) {
+    payload.demoDrop = true;
+  }
   return {
     appointmentId: appointment.id,
     channel: 'email',
-    payload: {
-      kind: 'reminder',
-      appointmentId: appointment.id,
-      startsAt: appointment.startsAt.toISOString(),
-    },
+    payload,
     correlationId: randomUUID(),
-    nextAttemptAt: new Date(appointment.startsAt.getTime() - leadMs),
+    nextAttemptAt:
+      demoDelayMs === undefined
+        ? new Date(appointment.startsAt.getTime() - leadMs)
+        : new Date(now.getTime() + demoDelayMs),
   };
 }
 
@@ -56,7 +77,13 @@ export function shouldDropReminder(
   now: Date,
   dropBeforeMs: number,
 ): boolean {
-  if (payload.kind !== 'reminder' || typeof payload.startsAt !== 'string') {
+  if (payload.kind !== 'reminder') {
+    return false;
+  }
+  if (payload.demoDrop === true) {
+    return true;
+  }
+  if (typeof payload.startsAt !== 'string') {
     return false;
   }
   const startsAt = new Date(payload.startsAt);
