@@ -27,6 +27,21 @@ type Appointment = {
   serviceId: string;
 };
 
+type FailedNotification = {
+  id: string;
+  appointmentId: string;
+  patientId: string;
+  practitionerId: string;
+  serviceId: string;
+  startsAt: string;
+  channel: 'email' | 'sms';
+  status: 'failed';
+  attemptCount: number;
+  lastError: string | null;
+  correlationId: string;
+  createdAt: string;
+};
+
 type Problem = { detail?: string };
 
 async function callApi(
@@ -56,6 +71,9 @@ export function App() {
   const [hold, setHold] = useState<Hold | null>(null);
   const [appointment, setAppointment] = useState<Appointment | null>(null);
   const [appointments, setAppointments] = useState<Appointment[]>([]);
+  const [failedNotifications, setFailedNotifications] = useState<
+    FailedNotification[]
+  >([]);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const holdKey = useRef<string | null>(null);
@@ -80,7 +98,10 @@ export function App() {
     setToken(body.accessToken);
     setMessage(kind === 'staff' ? 'Signed in as staff.' : 'Signed in as Ada.');
     if (kind === 'staff') {
-      await loadAppointments(body.accessToken);
+      await Promise.all([
+        loadAppointments(body.accessToken),
+        loadFailedNotifications(body.accessToken),
+      ]);
     }
   }
 
@@ -226,6 +247,19 @@ export function App() {
     );
   }
 
+  async function loadFailedNotifications(accessToken: string) {
+    const result = await callApi('/v1/notifications/failed', accessToken);
+    const body = result.body as {
+      notifications?: FailedNotification[];
+      detail?: string;
+    };
+    if (result.status !== 200) {
+      setError(body.detail ?? 'Could not load failed notifications.');
+      return;
+    }
+    setFailedNotifications(body.notifications ?? []);
+  }
+
   return (
     <main>
       <h1>BookToday</h1>
@@ -324,6 +358,23 @@ export function App() {
             ))}
           </ul>
           {appointments.length === 0 ? <p>No appointments.</p> : null}
+          <h2>Failed notifications</h2>
+          <button
+            type="button"
+            onClick={() => void loadFailedNotifications(token!)}
+          >
+            Refresh failed notifications
+          </button>
+          <ul>
+            {failedNotifications.map((item) => (
+              <li key={item.id}>
+                {`${formatClinicTime(item.startsAt)}, ${serviceName(item.serviceId)} with ${practitionerName(item.practitionerId)} for ${patientName(item.patientId)} (${item.channel}, attempts: ${item.attemptCount})${item.lastError ? ` — ${item.lastError}` : ''}`}
+              </li>
+            ))}
+          </ul>
+          {failedNotifications.length === 0 ? (
+            <p>No failed notifications.</p>
+          ) : null}
         </section>
       ) : null}
       {error ? <p className="error">{error}</p> : null}
