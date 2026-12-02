@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import { DomainError } from '../src/domain/errors';
+import { isCorrelationUuid } from '../src/domain/logger';
 import { Hs256Tokens } from '../src/domain/tokens';
 import { createApp } from '../src/interface/app';
 
@@ -30,8 +31,9 @@ describe('contract enforcement', () => {
     expect(response.body).toMatchObject({
       status: 400,
       code: 'invalid_request',
-      correlationId: 'pending',
+      correlationId: response.headers['x-correlation-id'],
     });
+    expect(isCorrelationUuid(String(response.body.correlationId))).toBe(true);
     expect(response.body.stack).toBeUndefined();
     expect(JSON.stringify(response.body)).not.toContain('node_modules');
     expect(createHold).not.toHaveBeenCalled();
@@ -65,8 +67,9 @@ describe('contract enforcement', () => {
       status: 500,
       code: 'internal_error',
       detail: 'Internal server error',
-      correlationId: 'pending',
+      correlationId: response.headers['x-correlation-id'],
     });
+    expect(isCorrelationUuid(String(response.body.correlationId))).toBe(true);
     const serialized = JSON.stringify(response.body);
     expect(serialized).not.toContain('SELECT');
     expect(serialized).not.toContain('secret');
@@ -94,8 +97,9 @@ describe('contract enforcement', () => {
       status: 415,
       code: 'invalid_request',
       title: 'Unsupported Media Type',
-      correlationId: 'pending',
+      correlationId: response.headers['x-correlation-id'],
     });
+    expect(isCorrelationUuid(String(response.body.correlationId))).toBe(true);
     expect(createHold).not.toHaveBeenCalled();
   });
 

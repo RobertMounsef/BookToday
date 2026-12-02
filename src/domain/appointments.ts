@@ -125,6 +125,7 @@ export class AppointmentsService {
     actor: Actor,
     holdId: string,
     idempotencyKey: string,
+    correlationId?: string,
   ): Promise<ConfirmDecision> {
     const claim: IdempotencyClaim | undefined =
       idempotencyKey.length > 0
@@ -199,11 +200,14 @@ export class AppointmentsService {
             throw new IdempotencyConflict(conflict);
           }
         }
-        await session.insertNotification(confirmationDraft(appointment));
+        await session.insertNotification(
+          confirmationDraft(appointment, correlationId),
+        );
         await session.insertNotification(
           reminderDraft(appointment, this.reminderLeadMs, {
             now: this.now(),
             demoDelayMs: this.reminderDemoDelayMs,
+            correlationId,
           }),
         );
         return { kind: 'confirmed', appointment };
@@ -272,6 +276,7 @@ export class AppointmentsService {
     actor: Actor,
     id: string,
     version: number,
+    correlationId?: string,
   ): Promise<Appointment> {
     const appointment = await this.records.findById(id);
     if (!appointment) {
@@ -281,7 +286,7 @@ export class AppointmentsService {
     const updated = await this.records.cancel({
       id,
       version,
-      notification: cancellationDraft(appointment),
+      notification: cancellationDraft(appointment, correlationId),
     });
     if (!updated) {
       throw new DomainError(

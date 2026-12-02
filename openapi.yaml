@@ -10,7 +10,7 @@ info:
     This contract does not yet include `preferredChannel` or reschedule.
 
     Errors use RFC 9457 `application/problem+json`. Every error has a stable `code`
-    and a `correlationId`. The correlation id is a placeholder until request logging exists.
+    and a `correlationId` matching the `X-Correlation-Id` response header and request log.
 
     Stable codes:
     - `invalid_request` (400) — the request failed OpenAPI validation and did not reach business logic
@@ -127,7 +127,7 @@ paths:
                 status: 401
                 detail: Invalid email or password.
                 code: unauthorized
-                correlationId: pending
+                correlationId: 550e8400-e29b-41d4-a716-446655440000
   /v1/practitioners:
     get:
       operationId: listPractitioners
@@ -232,7 +232,7 @@ paths:
                 status: 409
                 detail: That time is no longer available.
                 code: slot_unavailable
-                correlationId: pending
+                correlationId: 550e8400-e29b-41d4-a716-446655440000
         '422':
           description: |
             A domain rule failed, or the Idempotency-Key was reused with a different body.
@@ -248,7 +248,7 @@ paths:
                 status: 422
                 detail: The start time is outside working hours.
                 code: outside_working_hours
-                correlationId: pending
+                correlationId: 550e8400-e29b-41d4-a716-446655440000
         '429':
           $ref: '#/components/responses/TooManyRequests'
   /v1/appointments:
@@ -402,7 +402,7 @@ paths:
                 status: 409
                 detail: The appointment was updated by someone else.
                 code: stale_appointment
-                correlationId: pending
+                correlationId: 550e8400-e29b-41d4-a716-446655440000
   /v1/notifications/failed:
     get:
       operationId: listFailedNotifications
@@ -529,7 +529,7 @@ components:
             status: 400
             detail: Request body is not valid.
             code: invalid_request
-            correlationId: pending
+            correlationId: 550e8400-e29b-41d4-a716-446655440000
     Unauthorized:
       description: The token is missing, expired, or invalid (`unauthorized`).
       content:
@@ -542,7 +542,7 @@ components:
             status: 401
             detail: A valid bearer token is required.
             code: unauthorized
-            correlationId: pending
+            correlationId: 550e8400-e29b-41d4-a716-446655440000
     HiddenAppointment:
       description: |
         The appointment does not exist, belongs to another patient, or is outside the staff caller's clinic.
@@ -557,7 +557,7 @@ components:
             status: 404
             detail: Appointment not found.
             code: not_found
-            correlationId: pending
+            correlationId: 550e8400-e29b-41d4-a716-446655440000
     HiddenNotification:
       description: |
         The notification does not exist, is outside the staff caller's clinic, or the caller is not staff.
@@ -572,7 +572,7 @@ components:
             status: 404
             detail: Failed notifications not found.
             code: not_found
-            correlationId: pending
+            correlationId: 550e8400-e29b-41d4-a716-446655440000
     TooManyRequests:
       description: The caller or IP exceeded the per-minute request limit (`rate_limited`).
       headers:
@@ -591,7 +591,7 @@ components:
             status: 429
             detail: Too many requests. Please wait before trying again.
             code: rate_limited
-            correlationId: pending
+            correlationId: 550e8400-e29b-41d4-a716-446655440000
     ServiceUnavailable:
       description: Database is unreachable or migrations are still pending (`service_unavailable`).
       content:
@@ -604,7 +604,7 @@ components:
             status: 503
             detail: Service is not ready.
             code: service_unavailable
-            correlationId: pending
+            correlationId: 550e8400-e29b-41d4-a716-446655440000
   schemas:
     Problem:
       type: object

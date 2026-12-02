@@ -1,5 +1,6 @@
 import type { ClaimedNotification, NotificationProvider } from './outbox';
 import { CircuitBreaker } from './circuitBreaker';
+import { defaultLogger, type Logger } from './logger';
 import { planFailure, type DeliveryUpdate } from './providerRetry';
 import {
   DEFAULT_REMINDER_DROP_BEFORE_MS,
@@ -19,9 +20,11 @@ export async function runWorker(input: {
   shouldStop: () => boolean;
   breaker?: CircuitBreaker;
   dropBeforeMs?: number;
+  logger?: Logger;
 }): Promise<void> {
   const breaker = input.breaker ?? new CircuitBreaker();
   const dropBeforeMs = input.dropBeforeMs ?? DEFAULT_REMINDER_DROP_BEFORE_MS;
+  const logger = input.logger ?? defaultLogger;
   while (!input.shouldStop()) {
     if (!breaker.canCall()) {
       await input.sleep(1000);
@@ -38,24 +41,47 @@ export async function runWorker(input: {
         }
         if (shouldDropReminder(row.payload, now, dropBeforeMs)) {
           results.push({ id: row.id, outcome: 'dropped' });
+          logger.info('notification_dropped', {
+            correlationId: row.correlationId,
+            notificationId: row.id,
+            appointmentId: row.appointmentId,
+            channel: row.channel,
+          });
           continue;
         }
         try {
           await input.provider.send(row);
           breaker.recordSuccess();
           results.push({ id: row.id, outcome: 'sent' });
+          logger.info('notification_sent', {
+            correlationId: row.correlationId,
+            notificationId: row.id,
+            appointmentId: row.appointmentId,
+            channel: row.channel,
+            attemptCount: row.attemptCount + 1,
+          });
         } catch (error) {
           const opened = breaker.recordFailure();
-          results.push(
-            planFailure(
-              row.id,
-              row.attemptCount,
-              redactWorkerError(error),
-              now,
-            ),
+          const planned = planFailure(
+            row.id,
+            row.attemptCount,
+            redactWorkerError(error),
+            now,
           );
+          results.push(planned);
+          logger.warn('notification_delivery_failed', {
+            correlationId: row.correlationId,
+            notificationId: row.id,
+            appointmentId: row.appointmentId,
+            channel: row.channel,
+            outcome: planned.outcome,
+            attemptCount: row.attemptCount + 1,
+          });
           if (opened) {
-            console.error('Provider circuit opened');
+            logger.error('provider_circuit_opened', {
+              correlationId: row.correlationId,
+              message: 'Provider circuit opened',
+            });
           }
         }
       }
@@ -68,7 +94,9 @@ export async function runWorker(input: {
       if (batch) {
         await batch.abort();
       }
-      console.error(redactWorkerError(error));
+      logger.error('worker_loop_error', {
+        detail: redactWorkerError(error),
+      });
       if (!input.shouldStop()) {
         await input.sleep(1000);
       }
