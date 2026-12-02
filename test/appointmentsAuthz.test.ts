@@ -9,6 +9,7 @@ import {
   type AppointmentRecords,
 } from '../src/domain/appointments';
 import type { ConfirmRepository } from '../src/domain/appointments';
+import type { NotificationDraft } from '../src/domain/outbox';
 import { CANCEL_APPOINTMENT_SQL } from '../src/data/pgAppointmentRepository';
 import { Hs256Tokens } from '../src/domain/tokens';
 import { createApp } from '../src/interface/app';
@@ -64,6 +65,7 @@ class MemoryRecords implements AppointmentRecords {
   async cancel(input: {
     id: string;
     version: number;
+    notification: NotificationDraft;
   }): Promise<Appointment | null> {
     if (input.id !== this.row.id || input.version !== this.row.version) {
       return null;

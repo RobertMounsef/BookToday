@@ -2,6 +2,8 @@
 
 import pg from 'pg';
 import type { Appointment, AppointmentRecords } from '../domain/appointments';
+import type { NotificationDraft } from '../domain/outbox';
+import { insertNotification } from './pgNotificationRepository';
 
 export const CANCEL_APPOINTMENT_SQL = `UPDATE appointments
    SET state = 'cancelled',
@@ -71,37 +73,13 @@ export class PgAppointmentRepository implements AppointmentRecords {
   async cancel(input: {
     id: string;
     version: number;
+    notification: NotificationDraft;
   }): Promise<Appointment | null> {
     const client = new pg.Client({ connectionString: this.databaseUrl });
     await client.connect();
     try {
-      await client.query('BEGIN');
-      const updated = await client.query<{ id: string; time_slot_id: string }>(
-        CANCEL_APPOINTMENT_SQL,
-        [input.id, input.version],
-      );
-      const row = updated.rows[0];
-      if (!row) {
-        await client.query('COMMIT');
-        return null;
-      }
-      await client.query(
-        `UPDATE time_slots
-         SET state = 'open',
-             service_id = NULL,
-             hold_expires_at = NULL,
-             held_by_user_id = NULL,
-             version = version + 1
-         WHERE id = $1 AND state = 'booked'`,
-        [row.time_slot_id],
-      );
-      const loaded = await client.query<AppointmentRow>(
-        `${SELECT_APPOINTMENT} WHERE appointment.id = $1`,
-        [row.id],
-      );
-      await client.query('COMMIT');
-      const appointment = loaded.rows[0];
-      return appointment ? appointmentFromRow(appointment) : null;
+      const appointment = await cancelInTransaction(client, input);
+      return appointment;
     } catch (error) {
       await client.query('ROLLBACK').catch(() => undefined);
       throw error;
@@ -109,6 +87,40 @@ export class PgAppointmentRepository implements AppointmentRecords {
       await client.end().catch(() => undefined);
     }
   }
+}
+
+export async function cancelInTransaction(
+  client: pg.Client,
+  input: { id: string; version: number; notification: NotificationDraft },
+): Promise<Appointment | null> {
+  await client.query('BEGIN');
+  const updated = await client.query<{ id: string; time_slot_id: string }>(
+    CANCEL_APPOINTMENT_SQL,
+    [input.id, input.version],
+  );
+  const row = updated.rows[0];
+  if (!row) {
+    await client.query('COMMIT');
+    return null;
+  }
+  await client.query(
+    `UPDATE time_slots
+     SET state = 'open',
+         service_id = NULL,
+         hold_expires_at = NULL,
+         held_by_user_id = NULL,
+         version = version + 1
+     WHERE id = $1 AND state = 'booked'`,
+    [row.time_slot_id],
+  );
+  await insertNotification(client, input.notification);
+  const loaded = await client.query<AppointmentRow>(
+    `${SELECT_APPOINTMENT} WHERE appointment.id = $1`,
+    [row.id],
+  );
+  await client.query('COMMIT');
+  const appointment = loaded.rows[0];
+  return appointment ? appointmentFromRow(appointment) : null;
 }
 
 function appointmentFromRow(row: AppointmentRow): Appointment {
