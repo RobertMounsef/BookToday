@@ -118,3 +118,7 @@ npm run contract:schemathesis
 ```
 
 A failure is a contract bug. Do not loosen `openapi.yaml` to hide it. Run the same command again after `preferredChannel` is added.
+
+## Code freeze
+
+The Dec 3, 2026 freeze checklist is `docs/FINAL_CHECKLIST.md`. After `main` is frozen, tag that commit `final` and push the tag. The PDF report and the real AI-log examples are filled in by the founders.
