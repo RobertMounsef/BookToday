@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import { DiscoveryService } from '../src/domain/discovery';
-import { RateLimiter } from '../src/domain/rateLimit';
+import { RateLimiter, RateLimitSwitch } from '../src/domain/rateLimit';
 import { Hs256Tokens } from '../src/domain/tokens';
 import { createApp } from '../src/interface/app';
 
@@ -12,6 +12,11 @@ const serviceId = '20000000-0000-4000-8000-000000000001';
 const ada = {
   id: '40000000-0000-4000-8000-000000000002',
   role: 'patient' as const,
+  clinicId,
+};
+const staff = {
+  id: '40000000-0000-4000-8000-000000000001',
+  role: 'staff' as const,
   clinicId,
 };
 const ben = {
@@ -119,5 +124,56 @@ describe('rate limiting', () => {
     expect(third.status).toBe(429);
     expect(third.headers['content-type']).toContain('application/problem+json');
     expect(third.body.code).toBe('rate_limited');
+  });
+
+  it('lets staff turn the limit off so a burst of holds is not 429', async () => {
+    const tokens = new Hs256Tokens('test-secret-that-is-32-chars-long');
+    const rateLimitSwitch = new RateLimitSwitch(true);
+    const createHold = vi.fn((_req, res) => {
+      res.status(201).json({ id: 'hold-ok' });
+    });
+    const app = createApp({
+      tokens,
+      createHold,
+      holdRateLimit: new RateLimiter({ limit: 1 }),
+      rateLimitSwitch,
+    });
+    const adaToken = tokens.sign(ada);
+    const staffToken = tokens.sign(staff);
+
+    const blocked = await request(app)
+      .post('/v1/holds')
+      .set('Authorization', `Bearer ${adaToken}`)
+      .set('Idempotency-Key', 'limit-on-1')
+      .send(holdBody);
+    expect(blocked.status).toBe(201);
+    const limited = await request(app)
+      .post('/v1/holds')
+      .set('Authorization', `Bearer ${adaToken}`)
+      .set('Idempotency-Key', 'limit-on-2')
+      .send(holdBody);
+    expect(limited.status).toBe(429);
+
+    const patientToggle = await request(app)
+      .post('/demo/rate-limit')
+      .set('Authorization', `Bearer ${adaToken}`)
+      .send({ enabled: false });
+    expect(patientToggle.status).toBe(404);
+    expect(patientToggle.body.code).toBe('not_found');
+
+    const turnedOff = await request(app)
+      .post('/demo/rate-limit')
+      .set('Authorization', `Bearer ${staffToken}`)
+      .send({ enabled: false });
+    expect(turnedOff.status).toBe(200);
+    expect(turnedOff.body).toEqual({ enabled: false });
+
+    const duringRace = await request(app)
+      .post('/v1/holds')
+      .set('Authorization', `Bearer ${adaToken}`)
+      .set('Idempotency-Key', 'limit-off-1')
+      .send(holdBody);
+    expect(duringRace.status).toBe(201);
+    expect(createHold).toHaveBeenCalledTimes(2);
   });
 });
