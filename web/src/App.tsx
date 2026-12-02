@@ -391,6 +391,8 @@ export function App() {
               {appointment.version}.
             </p>
           ) : null}
+          {error ? <p className="error">{error}</p> : null}
+          {message ? <p>{message}</p> : null}
           {appointment && appointment.state === 'booked' ? (
             <div>
               <h3>Reschedule</h3>
@@ -457,10 +459,10 @@ export function App() {
           {failedNotifications.length === 0 ? (
             <p>No failed notifications.</p>
           ) : null}
+          {error ? <p className="error">{error}</p> : null}
+          {message ? <p>{message}</p> : null}
         </section>
       ) : null}
-      {error ? <p className="error">{error}</p> : null}
-      {message ? <p>{message}</p> : null}
     </main>
   );
 }
