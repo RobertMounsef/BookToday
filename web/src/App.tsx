@@ -70,6 +70,9 @@ export function App() {
   const [startsAt, setStartsAt] = useState<string | null>(null);
   const [hold, setHold] = useState<Hold | null>(null);
   const [appointment, setAppointment] = useState<Appointment | null>(null);
+  const [rescheduleStartsAt, setRescheduleStartsAt] = useState<string | null>(
+    null,
+  );
   const [appointments, setAppointments] = useState<Appointment[]>([]);
   const [failedNotifications, setFailedNotifications] = useState<
     FailedNotification[]
@@ -78,6 +81,7 @@ export function App() {
   const [error, setError] = useState('');
   const holdKey = useRef<string | null>(null);
   const confirmKey = useRef<string | null>(null);
+  const rescheduleKey = useRef<string | null>(null);
   const serviceRef = useRef<string | null>(null);
   const practitionerRef = useRef<string | null>(null);
   const startsAtRef = useRef<string | null>(null);
@@ -147,8 +151,10 @@ export function App() {
   function resetBooking() {
     holdKey.current = null;
     confirmKey.current = null;
+    rescheduleKey.current = null;
     setHold(null);
     setAppointment(null);
+    setRescheduleStartsAt(null);
   }
 
   async function placeHold() {
@@ -222,9 +228,54 @@ export function App() {
     setError('');
     const cancelled = result.body as Appointment;
     setAppointment(cancelled);
+    setRescheduleStartsAt(null);
     setMessage('Appointment cancelled.');
     if (role === 'staff') {
       await loadAppointments(token);
+    }
+  }
+
+  async function rescheduleAppointment(current: Appointment) {
+    if (!token || !rescheduleStartsAt) {
+      return;
+    }
+    const key = reuseOrCreate(rescheduleKey.current, () => crypto.randomUUID());
+    rescheduleKey.current = key;
+    const result = await callApi(
+      `/v1/appointments/${current.id}/reschedule`,
+      token,
+      {
+        method: 'POST',
+        headers: { 'idempotency-key': key },
+        body: JSON.stringify({
+          startsAt: rescheduleStartsAt,
+          version: current.version,
+        }),
+      },
+    );
+    if (result.status !== 200) {
+      setError((result.body as Problem).detail ?? 'Reschedule failed.');
+      return;
+    }
+    setError('');
+    rescheduleKey.current = null;
+    const moved = result.body as Appointment;
+    setAppointment(moved);
+    setRescheduleStartsAt(null);
+    setMessage(
+      `Appointment rescheduled to ${formatClinicTime(moved.startsAt)}.`,
+    );
+    if (practitionerRef.current && serviceRef.current) {
+      const from = new Date();
+      const to = new Date(from.getTime() + 14 * 24 * 60 * 60 * 1000);
+      const url = new URL('/v1/availability', window.location.origin);
+      url.searchParams.set('practitionerId', practitionerRef.current);
+      url.searchParams.set('serviceId', serviceRef.current);
+      url.searchParams.set('from', from.toISOString());
+      url.searchParams.set('to', to.toISOString());
+      const availability = await callApi(`${url.pathname}${url.search}`, token);
+      const body = availability.body as { slots?: Slot[] };
+      setSlots((body.slots ?? []).slice(0, DEMO_VISIBLE_SLOTS));
     }
   }
 
@@ -335,9 +386,40 @@ export function App() {
           {hold ? <p>Hold {hold.id}</p> : null}
           {appointment ? (
             <p>
-              Appointment {appointment.id} is {appointment.state}, version{' '}
+              Appointment {appointment.id} is {appointment.state} (
+              {formatClinicTime(appointment.startsAt)}), version{' '}
               {appointment.version}.
             </p>
+          ) : null}
+          {appointment && appointment.state === 'booked' ? (
+            <div>
+              <h3>Reschedule</h3>
+              <ul>
+                {slots
+                  .filter((slot) => slot.startsAt !== appointment.startsAt)
+                  .map((slot) => (
+                    <li key={slot.startsAt}>
+                      <button
+                        type="button"
+                        aria-pressed={rescheduleStartsAt === slot.startsAt}
+                        onClick={() => {
+                          rescheduleKey.current = null;
+                          setRescheduleStartsAt(slot.startsAt);
+                        }}
+                      >
+                        {formatClinicRange(slot.startsAt, slot.endsAt)}
+                      </button>
+                    </li>
+                  ))}
+              </ul>
+              <button
+                type="button"
+                disabled={!rescheduleStartsAt}
+                onClick={() => void rescheduleAppointment(appointment)}
+              >
+                Reschedule appointment
+              </button>
+            </div>
           ) : null}
         </section>
       ) : null}

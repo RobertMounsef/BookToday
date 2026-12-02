@@ -3,14 +3,35 @@
 
 import pg from 'pg';
 import type { BookingSession } from '../domain/appointments';
-import { insertNotification } from './pgNotificationRepository';
+import {
+  DROP_PENDING_REMINDERS_SQL,
+  insertNotification,
+} from './pgNotificationRepository';
 import type { HoldSlot, NaiveHoldRepository } from '../domain/naiveHolds';
 import type {
   HoldSession,
   IdempotencyClaim,
   StoredIdempotency,
 } from '../domain/protectedHolds';
+import type {
+  LockedAppointment,
+  RescheduleRepository,
+  RescheduleSession,
+} from '../domain/reschedule';
 import type { Schedule, WorkingWindow } from '../domain/scheduleRules';
+
+export const LOCK_SLOTS_ORDERED_SQL = `SELECT id, practitioner_id, starts_at, ends_at, state,
+       service_id, held_by_user_id, hold_expires_at
+FROM time_slots
+WHERE id = ANY($1::uuid[])
+ORDER BY id
+FOR UPDATE`;
+
+export const RESCHEDULE_APPOINTMENT_SQL = `UPDATE appointments
+SET time_slot_id = $3,
+    version = version + 1
+WHERE id = $1 AND version = $2 AND state = 'booked'
+RETURNING id, version`;
 
 const CLINIC_TIME_ZONE = 'America/Toronto';
 
@@ -35,7 +56,23 @@ type SlotRow = {
   hold_expires_at: Date | null;
 };
 
-export class PgNaiveHoldRepository implements NaiveHoldRepository {
+type LockedAppointmentRow = {
+  id: string;
+  time_slot_id: string;
+  patient_id: string;
+  practitioner_id: string;
+  service_id: string;
+  clinic_id: string;
+  starts_at: Date;
+  ends_at: Date;
+  state: 'booked' | 'cancelled';
+  version: number;
+  preferred_channel: 'email' | 'sms';
+};
+
+export class PgNaiveHoldRepository
+  implements NaiveHoldRepository, RescheduleRepository
+{
   constructor(private readonly databaseUrl: string) {}
 
   async loadSchedule(
@@ -141,6 +178,88 @@ export class PgNaiveHoldRepository implements NaiveHoldRepository {
         insertNotification: (draft) => insertNotification(client, draft),
       }),
     );
+  }
+
+  async reschedule<T>(
+    run: (session: RescheduleSession) => Promise<T>,
+  ): Promise<T> {
+    return this.connect(async (client) => {
+      const base = holdSession(client);
+      return run({
+        lockIdempotency: base.lockIdempotency,
+        readIdempotency: base.readIdempotency,
+        saveIdempotency: base.saveIdempotency,
+        lockAppointment: async (id) => {
+          const locked = await client.query<LockedAppointmentRow>(
+            `SELECT appointment.id,
+                    appointment.time_slot_id,
+                    appointment.patient_id,
+                    appointment.service_id,
+                    appointment.state,
+                    appointment.version,
+                    appointment.preferred_channel,
+                    slot.practitioner_id,
+                    slot.starts_at,
+                    slot.ends_at,
+                    practitioner.clinic_id
+             FROM appointments AS appointment
+             JOIN time_slots AS slot ON slot.id = appointment.time_slot_id
+             JOIN practitioners AS practitioner ON practitioner.id = slot.practitioner_id
+             WHERE appointment.id = $1
+             FOR UPDATE OF appointment`,
+            [id],
+          );
+          const row = locked.rows[0];
+          return row ? lockedAppointmentFromRow(row) : null;
+        },
+        lockSlots: async (slotIds) => {
+          const locked = await client.query<SlotRow>(LOCK_SLOTS_ORDERED_SQL, [
+            slotIds,
+          ]);
+          const map = new Map<string, HoldSlot>();
+          for (const row of locked.rows) {
+            map.set(row.id, slotFromRow(row));
+          }
+          return map;
+        },
+        releaseSlot: async (slotId) => {
+          await client.query(
+            `UPDATE time_slots
+             SET state = 'open',
+                 service_id = NULL,
+                 hold_expires_at = NULL,
+                 held_by_user_id = NULL,
+                 version = version + 1
+             WHERE id = $1 AND state = 'booked'`,
+            [slotId],
+          );
+        },
+        bookSlot: async (slotId, serviceId) => {
+          await client.query(
+            `UPDATE time_slots
+             SET state = 'booked',
+                 service_id = $2,
+                 hold_expires_at = NULL,
+                 held_by_user_id = NULL,
+                 version = version + 1
+             WHERE id = $1`,
+            [slotId, serviceId],
+          );
+        },
+        moveAppointment: async (input) => {
+          const updated = await client.query<{ id: string; version: number }>(
+            RESCHEDULE_APPOINTMENT_SQL,
+            [input.id, input.version, input.newSlotId],
+          );
+          const row = updated.rows[0];
+          return row ? { version: Number(row.version) } : null;
+        },
+        dropPendingReminders: async (appointmentId) => {
+          await client.query(DROP_PENDING_REMINDERS_SQL, [appointmentId]);
+        },
+        insertNotification: (draft) => insertNotification(client, draft),
+      });
+    });
   }
 
   private async connect<T>(run: (client: pg.Client) => Promise<T>): Promise<T> {
@@ -299,5 +418,23 @@ function slotFromRow(row: SlotRow): HoldSlot {
     serviceId: row.service_id,
     heldByUserId: row.held_by_user_id,
     holdExpiresAt: row.hold_expires_at,
+  };
+}
+
+function lockedAppointmentFromRow(
+  row: LockedAppointmentRow,
+): LockedAppointment {
+  return {
+    id: row.id,
+    timeSlotId: row.time_slot_id,
+    patientId: row.patient_id,
+    practitionerId: row.practitioner_id,
+    serviceId: row.service_id,
+    clinicId: row.clinic_id,
+    startsAt: row.starts_at,
+    endsAt: row.ends_at,
+    state: row.state,
+    version: Number(row.version),
+    preferredChannel: row.preferred_channel ?? 'email',
   };
 }

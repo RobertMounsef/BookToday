@@ -7,8 +7,6 @@ info:
     A hold lasts 10 minutes. A token lasts 30 minutes and carries `sub`, `iss`, `aud`,
     `exp`, `jti`, `role` (`patient` or `staff`), and `clinic_id`.
 
-    This contract does not yet include reschedule.
-
     Errors use RFC 9457 `application/problem+json`. Every error has a stable `code`
     and a `correlationId` matching the `X-Correlation-Id` response header and request log.
 
@@ -403,6 +401,69 @@ paths:
                 detail: The appointment was updated by someone else.
                 code: stale_appointment
                 correlationId: 550e8400-e29b-41d4-a716-446655440000
+  /v1/appointments/{id}/reschedule:
+    parameters:
+      - $ref: '#/components/parameters/AppointmentId'
+    post:
+      operationId: rescheduleAppointment
+      tags: [appointments]
+      summary: Reschedule an appointment to another open time
+      description: |
+        Authorization is the same as read and cancel: a foreign appointment returns 404
+        rather than 403. Requires an Idempotency-Key and the appointment version the
+        caller last read. Releases the old slot and books the new slot in one transaction.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RescheduleRequest'
+      responses:
+        '200':
+          description: The appointment moved to the new time (or an idempotent replay).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Appointment'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/HiddenAppointment'
+        '409':
+          description: |
+            The appointment version is stale or already cancelled (`stale_appointment`),
+            or the requested new time is no longer available (`slot_unavailable`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              example:
+                type: about:blank
+                title: Conflict
+                status: 409
+                detail: The appointment was updated by someone else.
+                code: stale_appointment
+                correlationId: 550e8400-e29b-41d4-a716-446655440000
+        '422':
+          description: |
+            A domain rule failed, or the Idempotency-Key was reused with a different body.
+            Codes: `outside_working_hours`, `service_not_offered_by_practitioner`,
+            `start_not_on_boundary`, `idempotency_key_reuse`.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              example:
+                type: about:blank
+                title: Unprocessable Entity
+                status: 422
+                detail: The start time is outside working hours.
+                code: outside_working_hours
+                correlationId: 550e8400-e29b-41d4-a716-446655440000
   /v1/notifications/failed:
     get:
       operationId: listFailedNotifications
@@ -762,6 +823,19 @@ components:
           enum: [email, sms]
           default: email
           description: Optional notification channel for this appointment. Defaults to `email` when omitted.
+    RescheduleRequest:
+      type: object
+      additionalProperties: false
+      required: [startsAt, version]
+      properties:
+        startsAt:
+          type: string
+          format: date-time
+          description: New start time. Must follow working hours and service duration boundaries.
+        version:
+          type: integer
+          minimum: 0
+          description: Appointment version the client last read.
     AppointmentList:
       type: object
       required: [appointments]
@@ -808,7 +882,7 @@ components:
         version:
           type: integer
           minimum: 0
-          description: Send this value back when cancelling. A mismatch is 409 stale_appointment.
+          description: Send this value back when cancelling or rescheduling. A mismatch is 409 stale_appointment.
         preferredChannel:
           type: string
           enum: [email, sms]

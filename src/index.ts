@@ -48,6 +48,7 @@ async function main(): Promise<void> {
       recordCancellationNotice,
       reminderLeadMs(),
       reminderDemoDelayMs(),
+      bookings,
     ),
     failedNotifications: new FailedNotificationsService(
       new PgNotificationRepository(config.databaseUrl),
