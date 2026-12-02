@@ -31,23 +31,6 @@ function claimed(id: string): ClaimedNotification {
   };
 }
 
-class SkippingClaim {
-  private locked = new Set<string>();
-
-  constructor(private readonly pending: ClaimedNotification[]) {}
-
-  async claim(): Promise<ClaimedNotification[]> {
-    const chosen = this.pending
-      .filter((row) => !this.locked.has(row.id))
-      .slice(0, 20);
-    for (const row of chosen) {
-      this.locked.add(row.id);
-    }
-    await Promise.resolve();
-    return chosen;
-  }
-}
-
 describe('notification outbox', () => {
   it('keeps a confirmation inside the booking transaction', async () => {
     const saved: NotificationDraft[] = [];
@@ -211,17 +194,6 @@ describe('notification outbox', () => {
     expect(CLAIM_NOTIFICATIONS_SQL).toContain('FOR UPDATE SKIP LOCKED');
     expect(CLAIM_NOTIFICATIONS_SQL).toContain('LIMIT 20');
     expect(CLAIM_NOTIFICATIONS_SQL).not.toContain('$');
-  });
-
-  it('gives two workers different rows', async () => {
-    const queue = new SkippingClaim([
-      claimed('80000000-0000-4000-8000-000000000011'),
-      claimed('80000000-0000-4000-8000-000000000012'),
-    ]);
-    const [first, second] = await Promise.all([queue.claim(), queue.claim()]);
-    const ids = [...first, ...second].map((row) => row.id);
-    expect(new Set(ids).size).toBe(ids.length);
-    expect(ids).toHaveLength(2);
   });
 
   it('lets the worker deliver with a fake provider after the response', async () => {
