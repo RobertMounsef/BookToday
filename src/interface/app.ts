@@ -7,6 +7,7 @@ import type { AppointmentsService } from '../domain/appointments';
 import type { AuthService } from '../domain/auth';
 import type { DiscoveryService } from '../domain/discovery';
 import { DomainError } from '../domain/errors';
+import type { FailedNotificationsService } from '../domain/failedNotifications';
 import type { HoldsService } from '../domain/holds';
 import type { Hs256Tokens } from '../domain/tokens';
 import {
@@ -21,6 +22,10 @@ import {
   createPractitionerController,
 } from './discoveryController';
 import { createHoldController } from './holdsController';
+import {
+  getFailedNotificationController,
+  listFailedNotificationsController,
+} from './notificationsController';
 import { problemErrorHandler, sendProblem } from './problem';
 import { requireActor } from './requireActor';
 
@@ -29,6 +34,7 @@ export type AppDependencies = {
   createHold?: RequestHandler;
   holds?: HoldsService;
   appointments?: AppointmentsService;
+  failedNotifications?: FailedNotificationsService;
   discovery?: DiscoveryService;
   auth?: AuthService;
   tokens?: Hs256Tokens;
@@ -100,6 +106,18 @@ export function createApp(deps: AppDependencies = {}): express.Express {
       '/v1/appointments/:id',
       guard,
       cancelAppointmentController(deps.appointments),
+    );
+  }
+  if (deps.failedNotifications) {
+    app.get(
+      '/v1/notifications/failed',
+      guard,
+      listFailedNotificationsController(deps.failedNotifications),
+    );
+    app.get(
+      '/v1/notifications/failed/:id',
+      guard,
+      getFailedNotificationController(deps.failedNotifications),
     );
   }
 

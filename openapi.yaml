@@ -7,7 +7,7 @@ info:
     A hold lasts 10 minutes. A token lasts 30 minutes and carries `sub`, `iss`, `aud`,
     `exp`, `jti`, `role` (`patient` or `staff`), and `clinic_id`.
 
-    This contract does not yet include rate limiting, `preferredChannel`, notifications,
+    This contract does not yet include rate limiting, `preferredChannel`,
     health endpoints, or reschedule.
 
     Errors use RFC 9457 `application/problem+json`. Every error has a stable `code`
@@ -47,6 +47,8 @@ tags:
     description: Short reservations of a practitioner's time
   - name: appointments
     description: Confirmed bookings
+  - name: notifications
+    description: Staff visibility into notification delivery failures
 security:
   - bearerAuth: []
 paths:
@@ -356,6 +358,59 @@ paths:
                 detail: The appointment was updated by someone else.
                 code: stale_appointment
                 correlationId: pending
+  /v1/notifications/failed:
+    get:
+      operationId: listFailedNotifications
+      tags: [notifications]
+      summary: List failed notifications for the caller's clinic
+      description: |
+        Staff only. Returns failed notifications for appointments in the staff member's clinic.
+        A patient token, or a staff token asking for another clinic, receives 404 (`not_found`)
+        rather than 403 so callers cannot probe for other clinics.
+      parameters:
+        - name: clinicId
+          in: query
+          required: false
+          description: Optional clinic filter. Must match the staff caller's clinic or 404 is returned.
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Failed notifications for the staff member's clinic.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FailedNotificationList'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/HiddenNotification'
+  /v1/notifications/failed/{id}:
+    parameters:
+      - $ref: '#/components/parameters/NotificationId'
+    get:
+      operationId: getFailedNotification
+      tags: [notifications]
+      summary: Read one failed notification for the caller's clinic
+      description: |
+        Staff only. Returns one failed notification if its appointment belongs to the staff
+        caller's clinic. Patients and staff from other clinics receive 404 (`not_found`).
+      responses:
+        '200':
+          description: The failed notification.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FailedNotification'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/HiddenNotification'
 components:
   securitySchemes:
     bearerAuth:
@@ -408,6 +463,14 @@ components:
       schema:
         type: string
         format: uuid
+    NotificationId:
+      name: id
+      in: path
+      required: true
+      description: Notification id.
+      schema:
+        type: string
+        format: uuid
   responses:
     InvalidRequest:
       description: The request failed OpenAPI validation (`invalid_request`) and did not reach business logic.
@@ -448,6 +511,21 @@ components:
             title: Not Found
             status: 404
             detail: Appointment not found.
+            code: not_found
+            correlationId: pending
+    HiddenNotification:
+      description: |
+        The notification does not exist, is outside the staff caller's clinic, or the caller is not staff.
+        The status is 404 (`not_found`), not 403, so callers cannot probe for valid ids or clinics.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: about:blank
+            title: Not Found
+            status: 404
+            detail: Failed notifications not found.
             code: not_found
             correlationId: pending
   schemas:
@@ -647,3 +725,64 @@ components:
           type: integer
           minimum: 0
           description: Send this value back when cancelling. A mismatch is 409 stale_appointment.
+    FailedNotificationList:
+      type: object
+      required: [notifications]
+      properties:
+        notifications:
+          type: array
+          items:
+            $ref: '#/components/schemas/FailedNotification'
+    FailedNotification:
+      type: object
+      required:
+        [
+          id,
+          appointmentId,
+          patientId,
+          practitionerId,
+          serviceId,
+          startsAt,
+          channel,
+          status,
+          attemptCount,
+          lastError,
+          correlationId,
+          createdAt,
+        ]
+      properties:
+        id:
+          type: string
+          format: uuid
+        appointmentId:
+          type: string
+          format: uuid
+        patientId:
+          type: string
+          format: uuid
+        practitionerId:
+          type: string
+          format: uuid
+        serviceId:
+          type: string
+          format: uuid
+        startsAt:
+          type: string
+          format: date-time
+        channel:
+          type: string
+          enum: [email, sms]
+        status:
+          type: string
+          enum: [failed]
+        attemptCount:
+          type: integer
+          minimum: 0
+        lastError:
+          type: [string, 'null']
+        correlationId:
+          type: string
+          format: uuid
+        createdAt:
+          type: string
+          format: date-time
