@@ -18,6 +18,7 @@ const STATUS_FOR_CODE: Record<ProblemCode, number> = {
   service_not_offered_by_practitioner: 422,
   start_not_on_boundary: 422,
   idempotency_key_reuse: 422,
+  rate_limited: 429,
   internal_error: 500,
 };
 
@@ -30,6 +31,7 @@ const TITLES: Record<number, string> = {
   413: 'Payload Too Large',
   415: 'Unsupported Media Type',
   422: 'Unprocessable Entity',
+  429: 'Too Many Requests',
   500: 'Internal Server Error',
 };
 
@@ -89,6 +91,8 @@ function codeFor(err: unknown, status: number): ProblemCode {
       return 'unauthorized';
     case 404:
       return 'not_found';
+    case 429:
+      return 'rate_limited';
     default:
       // 405, 413, and 415 are still the caller's request. internal_error is only for 5xx.
       return 'invalid_request';

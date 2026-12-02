@@ -1,3 +1,8 @@
+import {
+  DEFAULT_DISCOVERY_RATE_LIMIT_PER_MIN,
+  DEFAULT_HOLD_RATE_LIMIT_PER_MIN,
+} from './domain/rateLimit';
+
 export type HoldsLocking = 'naive' | 'protected';
 
 export type AppConfig = {
@@ -6,6 +11,8 @@ export type AppConfig = {
   databaseUrl: string;
   jwtSecret: string;
   holdsLocking: HoldsLocking;
+  holdRateLimitPerMin: number;
+  discoveryRateLimitPerMin: number;
 };
 
 // The process reads configuration only from the environment. Callers that
@@ -33,7 +40,32 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     databaseUrl,
     jwtSecret,
     holdsLocking: lockingMode(env.HOLDS_LOCKING),
+    holdRateLimitPerMin: positiveInteger(
+      env.HOLD_RATE_LIMIT_PER_MIN,
+      DEFAULT_HOLD_RATE_LIMIT_PER_MIN,
+      'HOLD_RATE_LIMIT_PER_MIN',
+    ),
+    discoveryRateLimitPerMin: positiveInteger(
+      env.DISCOVERY_RATE_LIMIT_PER_MIN,
+      DEFAULT_DISCOVERY_RATE_LIMIT_PER_MIN,
+      'DISCOVERY_RATE_LIMIT_PER_MIN',
+    ),
   };
+}
+
+function positiveInteger(
+  raw: string | undefined,
+  fallback: number,
+  name: string,
+): number {
+  if (raw === undefined || raw === '') {
+    return fallback;
+  }
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value <= 0) {
+    throw new Error(`${name} must be a positive integer`);
+  }
+  return value;
 }
 
 function lockingMode(value: string | undefined): HoldsLocking {
