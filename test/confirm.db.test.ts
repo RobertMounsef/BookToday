@@ -51,6 +51,13 @@ async function resetSlot(
   holdExpiresAt: Date,
 ): Promise<void> {
   await withClient(async (client) => {
+    await client.query(
+      `DELETE FROM notifications
+       WHERE appointment_id IN (
+         SELECT id FROM appointments WHERE time_slot_id = $1
+       )`,
+      [slot.id],
+    );
     await client.query('DELETE FROM appointments WHERE time_slot_id = $1', [
       slot.id,
     ]);
