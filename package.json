@@ -16,7 +16,8 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "lint:openapi": "redocly lint openapi.yaml",
-    "race:holds": "tsx scripts/concurrent-holds.ts"
+    "race:holds": "tsx scripts/concurrent-holds.ts",
+    "contract:schemathesis": "tsx scripts/schemathesis.ts"
   },
   "dependencies": {
     "dotenv": "^18.0.10",

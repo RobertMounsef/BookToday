@@ -99,3 +99,13 @@ $env:HOLDS_LOCKING='naive'; docker compose up --build
 ```
 
 Put `protected` back the same way before the locked run. The restart proof is `npx tsx scripts/restart-demo.ts`, described in `docs/RESTART.md`. The Monday demo script is `docs/DEMO.md`.
+
+## Contract check
+
+With the API already listening, Schemathesis calls the running service and compares it with `openapi.yaml`. Install it once with `python -m pip install schemathesis`, then:
+
+```bash
+npm run contract:schemathesis
+```
+
+A failure is a contract bug. Do not loosen `openapi.yaml` to hide it. Run the same command again after `preferredChannel` is added.
