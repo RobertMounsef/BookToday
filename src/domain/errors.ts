@@ -10,6 +10,7 @@ export const PROBLEM_CODES = [
   'service_not_offered_by_practitioner',
   'start_not_on_boundary',
   'idempotency_key_reuse',
+  'rate_limited',
   'internal_error',
 ] as const;
 
