@@ -111,11 +111,16 @@ export class PgNaiveHoldRepository implements NaiveHoldRepository {
         insertAppointment: async (input) => {
           const inserted = await client.query<{ id: string; version: number }>(
             `INSERT INTO appointments (
-               time_slot_id, patient_id, service_id, state
+               time_slot_id, patient_id, service_id, preferred_channel, state
              )
-             VALUES ($1, $2, $3, 'booked')
+             VALUES ($1, $2, $3, $4, 'booked')
              RETURNING id, version`,
-            [input.timeSlotId, input.patientId, input.serviceId],
+            [
+              input.timeSlotId,
+              input.patientId,
+              input.serviceId,
+              input.preferredChannel ?? 'email',
+            ],
           );
           return {
             id: inserted.rows[0].id,

@@ -7,7 +7,7 @@ info:
     A hold lasts 10 minutes. A token lasts 30 minutes and carries `sub`, `iss`, `aud`,
     `exp`, `jti`, `role` (`patient` or `staff`), and `clinic_id`.
 
-    This contract does not yet include `preferredChannel` or reschedule.
+    This contract does not yet include reschedule.
 
     Errors use RFC 9457 `application/problem+json`. Every error has a stable `code`
     and a `correlationId` matching the `X-Correlation-Id` response header and request log.
@@ -757,6 +757,11 @@ components:
         holdId:
           type: string
           format: uuid
+        preferredChannel:
+          type: string
+          enum: [email, sms]
+          default: email
+          description: Optional notification channel for this appointment. Defaults to `email` when omitted.
     AppointmentList:
       type: object
       required: [appointments]
@@ -804,6 +809,10 @@ components:
           type: integer
           minimum: 0
           description: Send this value back when cancelling. A mismatch is 409 stale_appointment.
+        preferredChannel:
+          type: string
+          enum: [email, sms]
+          description: Notification channel selected for this appointment (defaults to `email`).
     FailedNotificationList:
       type: object
       required: [notifications]

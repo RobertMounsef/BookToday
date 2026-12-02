@@ -35,12 +35,13 @@ export function confirmationDraft(
   appointment: {
     id: string;
     startsAt: Date;
+    preferredChannel?: NotificationChannel;
   },
   correlationId: string = randomUUID(),
 ): NotificationDraft {
   return {
     appointmentId: appointment.id,
-    channel: 'email',
+    channel: appointment.preferredChannel ?? 'email',
     payload: {
       kind: 'confirmation',
       appointmentId: appointment.id,
@@ -53,12 +54,13 @@ export function confirmationDraft(
 export function cancellationDraft(
   appointment: {
     id: string;
+    preferredChannel?: NotificationChannel;
   },
   correlationId: string = randomUUID(),
 ): NotificationDraft {
   return {
     appointmentId: appointment.id,
-    channel: 'email',
+    channel: appointment.preferredChannel ?? 'email',
     payload: {
       kind: 'cancellation',
       appointmentId: appointment.id,

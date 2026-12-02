@@ -24,6 +24,7 @@ type AppointmentRow = {
   ends_at: Date;
   state: 'booked' | 'cancelled';
   version: number;
+  preferred_channel: 'email' | 'sms';
 };
 
 const SELECT_APPOINTMENT = `SELECT appointment.id,
@@ -31,6 +32,7 @@ const SELECT_APPOINTMENT = `SELECT appointment.id,
        appointment.service_id,
        appointment.state,
        appointment.version,
+       appointment.preferred_channel,
        slot.practitioner_id,
        slot.starts_at,
        slot.ends_at,
@@ -138,5 +140,6 @@ function appointmentFromRow(row: AppointmentRow): Appointment {
     endsAt: row.ends_at,
     state: row.state,
     version: Number(row.version),
+    preferredChannel: row.preferred_channel ?? 'email',
   };
 }

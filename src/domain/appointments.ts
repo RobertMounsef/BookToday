@@ -5,6 +5,7 @@ import { DomainError } from './errors';
 import {
   cancellationDraft,
   confirmationDraft,
+  type NotificationChannel,
   type NotificationDraft,
 } from './outbox';
 import { DEFAULT_REMINDER_LEAD_MS, reminderDraft } from './reminders';
@@ -29,6 +30,7 @@ export type Appointment = {
   endsAt: Date;
   state: 'booked' | 'cancelled';
   version: number;
+  preferredChannel?: NotificationChannel;
 };
 
 export type ConfirmDecision = {
@@ -48,6 +50,7 @@ export interface BookingSession extends HoldSession {
     timeSlotId: string;
     patientId: string;
     serviceId: string;
+    preferredChannel?: NotificationChannel;
   }): Promise<{ id: string; version: number }>;
   markSlotBooked(slotId: string): Promise<void>;
   insertNotification(draft: NotificationDraft): Promise<void>;
@@ -126,14 +129,20 @@ export class AppointmentsService {
     holdId: string,
     idempotencyKey: string,
     correlationId?: string,
+    preferredChannel?: NotificationChannel,
   ): Promise<ConfirmDecision> {
+    const channel: NotificationChannel = preferredChannel ?? 'email';
     const claim: IdempotencyClaim | undefined =
       idempotencyKey.length > 0
         ? {
             key: idempotencyKey,
             endpoint: APPOINTMENT_ENDPOINT,
             subject: actor.id,
-            requestHash: hashRequestBody({ holdId }),
+            requestHash: hashRequestBody(
+              channel === 'email'
+                ? { holdId }
+                : { holdId, preferredChannel: channel },
+            ),
           }
         : undefined;
     let result: ConfirmLockResult;
@@ -177,6 +186,7 @@ export class AppointmentsService {
           timeSlotId: row.id,
           patientId: actor.id,
           serviceId: row.serviceId,
+          preferredChannel: channel,
         });
         await session.markSlotBooked(row.id);
         const appointment: Appointment = {
@@ -189,6 +199,7 @@ export class AppointmentsService {
           endsAt: row.endsAt,
           state: 'booked',
           version: inserted.version,
+          preferredChannel: channel,
         };
         if (claim) {
           const conflict = await session.saveIdempotency(claim, {
@@ -330,5 +341,6 @@ function appointmentFromStored(body: unknown): Appointment {
     endsAt: new Date(String(record.endsAt)),
     state: 'booked',
     version: Number(record.version),
+    preferredChannel: record.preferredChannel === 'sms' ? 'sms' : 'email',
   };
 }

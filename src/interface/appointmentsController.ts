@@ -4,6 +4,7 @@ import type { RequestHandler } from 'express';
 import type { Actor } from '../domain/actor';
 import type { Appointment, AppointmentsService } from '../domain/appointments';
 import { DomainError } from '../domain/errors';
+import type { NotificationChannel } from '../domain/outbox';
 
 export function createAppointmentController(
   appointments: AppointmentsService,
@@ -17,7 +18,10 @@ export function createAppointmentController(
       return;
     }
     try {
-      const body = req.body as { holdId?: string };
+      const body = req.body as {
+        holdId?: string;
+        preferredChannel?: NotificationChannel;
+      };
       const correlationId =
         typeof res.locals.correlationId === 'string'
           ? res.locals.correlationId
@@ -27,6 +31,7 @@ export function createAppointmentController(
         body.holdId ?? '',
         req.header('Idempotency-Key') ?? '',
         correlationId,
+        body.preferredChannel,
       );
       res
         .status(decision.replayed ? 200 : 201)
@@ -126,6 +131,7 @@ function appointmentJson(appointment: Appointment): {
   endsAt: string;
   state: 'booked' | 'cancelled';
   version: number;
+  preferredChannel: NotificationChannel;
 } {
   return {
     id: appointment.id,
@@ -136,5 +142,6 @@ function appointmentJson(appointment: Appointment): {
     endsAt: appointment.endsAt.toISOString(),
     state: appointment.state,
     version: appointment.version,
+    preferredChannel: appointment.preferredChannel ?? 'email',
   };
 }
