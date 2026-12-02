@@ -18,6 +18,7 @@ import { reminderDemoDelayMs, reminderLeadMs } from './domain/reminders';
 import { AuthService } from './domain/auth';
 import { DiscoveryService } from './domain/discovery';
 import { HoldsService } from './domain/holds';
+import { RateLimiter } from './domain/rateLimit';
 import { Hs256Tokens } from './domain/tokens';
 import { createApp } from './interface/app';
 
@@ -50,6 +51,10 @@ async function main(): Promise<void> {
     ),
     auth: new AuthService(new PgUserRepository(config.databaseUrl), tokens),
     tokens,
+    holdRateLimit: new RateLimiter({ limit: config.holdRateLimitPerMin }),
+    discoveryRateLimit: new RateLimiter({
+      limit: config.discoveryRateLimitPerMin,
+    }),
   });
   app.listen(config.port, () => {
     console.log(`BookToday API listening on port ${config.port}`);

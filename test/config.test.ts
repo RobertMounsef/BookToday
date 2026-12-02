@@ -16,7 +16,29 @@ describe('loadConfig', () => {
       databaseUrl: baseEnv.DATABASE_URL,
       jwtSecret: baseEnv.JWT_SECRET,
       holdsLocking: 'protected',
+      holdRateLimitPerMin: 10,
+      discoveryRateLimitPerMin: 60,
     });
+  });
+
+  it('reads custom rate limits from the environment and rejects invalid values', () => {
+    expect(
+      loadConfig({
+        ...baseEnv,
+        HOLD_RATE_LIMIT_PER_MIN: '25',
+        DISCOVERY_RATE_LIMIT_PER_MIN: '120',
+      }),
+    ).toMatchObject({
+      holdRateLimitPerMin: 25,
+      discoveryRateLimitPerMin: 120,
+    });
+
+    expect(() =>
+      loadConfig({ ...baseEnv, HOLD_RATE_LIMIT_PER_MIN: '0' }),
+    ).toThrow(/HOLD_RATE_LIMIT_PER_MIN/);
+    expect(() =>
+      loadConfig({ ...baseEnv, DISCOVERY_RATE_LIMIT_PER_MIN: 'abc' }),
+    ).toThrow(/DISCOVERY_RATE_LIMIT_PER_MIN/);
   });
 
   it('rejects a missing port', () => {

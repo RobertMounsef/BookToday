@@ -9,6 +9,11 @@ import type { DiscoveryService } from '../domain/discovery';
 import { DomainError } from '../domain/errors';
 import type { FailedNotificationsService } from '../domain/failedNotifications';
 import type { HoldsService } from '../domain/holds';
+import {
+  DEFAULT_DISCOVERY_RATE_LIMIT_PER_MIN,
+  DEFAULT_HOLD_RATE_LIMIT_PER_MIN,
+  RateLimiter,
+} from '../domain/rateLimit';
 import type { Hs256Tokens } from '../domain/tokens';
 import {
   cancelAppointmentController,
@@ -27,6 +32,7 @@ import {
   listFailedNotificationsController,
 } from './notificationsController';
 import { problemErrorHandler, sendProblem } from './problem';
+import { rateLimitByActor, rateLimitByIp } from './rateLimitMiddleware';
 import { requireActor } from './requireActor';
 
 export type AppDependencies = {
@@ -38,6 +44,8 @@ export type AppDependencies = {
   discovery?: DiscoveryService;
   auth?: AuthService;
   tokens?: Hs256Tokens;
+  holdRateLimit?: RateLimiter;
+  discoveryRateLimit?: RateLimiter;
 };
 
 export function createApp(deps: AppDependencies = {}): express.Express {
@@ -59,9 +67,21 @@ export function createApp(deps: AppDependencies = {}): express.Express {
     app.post('/v1/auth/token', createTokenController(deps.auth));
   }
 
+  const discoveryLimit = rateLimitByIp(
+    deps.discoveryRateLimit ??
+      new RateLimiter({ limit: DEFAULT_DISCOVERY_RATE_LIMIT_PER_MIN }),
+  );
   if (deps.discovery) {
-    app.get('/v1/practitioners', createPractitionerController(deps.discovery));
-    app.get('/v1/availability', createAvailabilityController(deps.discovery));
+    app.get(
+      '/v1/practitioners',
+      discoveryLimit,
+      createPractitionerController(deps.discovery),
+    );
+    app.get(
+      '/v1/availability',
+      discoveryLimit,
+      createAvailabilityController(deps.discovery),
+    );
   }
 
   const guard: RequestHandler = deps.tokens
@@ -71,6 +91,11 @@ export function createApp(deps: AppDependencies = {}): express.Express {
           new DomainError('unauthorized', 'A valid bearer token is required.'),
         );
       };
+
+  const holdLimit = rateLimitByActor(
+    deps.holdRateLimit ??
+      new RateLimiter({ limit: DEFAULT_HOLD_RATE_LIMIT_PER_MIN }),
+  );
 
   // The guard runs after OpenAPI validation, so a bad body is still 400.
   const createHold =
@@ -85,7 +110,7 @@ export function createApp(deps: AppDependencies = {}): express.Express {
             ),
           );
         }) satisfies RequestHandler));
-  app.post('/v1/holds', guard, createHold);
+  app.post('/v1/holds', guard, holdLimit, createHold);
   if (deps.appointments) {
     app.post(
       '/v1/appointments',
