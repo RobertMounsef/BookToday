@@ -7,6 +7,7 @@ import {
   confirmationDraft,
   type NotificationDraft,
 } from './outbox';
+import { DEFAULT_REMINDER_LEAD_MS, reminderDraft } from './reminders';
 import {
   IdempotencyConflict,
   isExclusionViolation,
@@ -116,6 +117,7 @@ export class AppointmentsService {
     private readonly notifyCancellation: (
       appointment: Appointment,
     ) => void = recordCancellationNotice,
+    private readonly reminderLeadMs = DEFAULT_REMINDER_LEAD_MS,
   ) {}
 
   async confirm(
@@ -197,6 +199,9 @@ export class AppointmentsService {
           }
         }
         await session.insertNotification(confirmationDraft(appointment));
+        await session.insertNotification(
+          reminderDraft(appointment, this.reminderLeadMs),
+        );
         return { kind: 'confirmed', appointment };
       });
     } catch (error) {

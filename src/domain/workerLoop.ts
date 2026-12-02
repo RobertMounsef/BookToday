@@ -1,6 +1,10 @@
 import type { ClaimedNotification, NotificationProvider } from './outbox';
 import { CircuitBreaker } from './circuitBreaker';
 import { planFailure, type DeliveryUpdate } from './providerRetry';
+import {
+  DEFAULT_REMINDER_DROP_BEFORE_MS,
+  shouldDropReminder,
+} from './reminders';
 
 export type ClaimBatch = {
   rows: ClaimedNotification[];
@@ -14,8 +18,10 @@ export async function runWorker(input: {
   sleep: (ms: number) => Promise<void>;
   shouldStop: () => boolean;
   breaker?: CircuitBreaker;
+  dropBeforeMs?: number;
 }): Promise<void> {
   const breaker = input.breaker ?? new CircuitBreaker();
+  const dropBeforeMs = input.dropBeforeMs ?? DEFAULT_REMINDER_DROP_BEFORE_MS;
   while (!input.shouldStop()) {
     if (!breaker.canCall()) {
       await input.sleep(1000);
@@ -29,6 +35,10 @@ export async function runWorker(input: {
       for (const row of batch.rows) {
         if (!breaker.canCall()) {
           break;
+        }
+        if (shouldDropReminder(row.payload, now, dropBeforeMs)) {
+          results.push({ id: row.id, outcome: 'dropped' });
+          continue;
         }
         try {
           await input.provider.send(row);

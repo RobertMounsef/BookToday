@@ -153,12 +153,15 @@ describe('confirm a hold', () => {
     expect(booked.appointment.state).toBe('booked');
     expect(notify).toHaveBeenCalledTimes(1);
     expect(repo.appointments).toBe(1);
-    expect(repo.notifications).toHaveLength(1);
+    expect(repo.notifications.map((row) => row.payload.kind)).toEqual([
+      'confirmation',
+      'reminder',
+    ]);
 
     const replay = await appointments.confirm(actor, holdId, 'confirm-1');
     expect(replay.replayed).toBe(true);
     expect(repo.appointments).toBe(1);
-    expect(repo.notifications).toHaveLength(1);
+    expect(repo.notifications).toHaveLength(2);
     expect(notify).toHaveBeenCalledTimes(1);
 
     const expired = new BookingMemory();

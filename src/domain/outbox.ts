@@ -7,6 +7,7 @@ export type NotificationDraft = {
   channel: NotificationChannel;
   payload: Record<string, unknown>;
   correlationId: string;
+  nextAttemptAt?: Date;
 };
 
 export type ClaimedNotification = {
@@ -65,9 +66,16 @@ export function notificationParameters(draft: NotificationDraft): {
   channel: NotificationChannel;
   payload: string;
   correlationId: string;
+  nextAttemptAt: Date | null;
 } {
   if (!isUuid(draft.appointmentId) || !isUuid(draft.correlationId)) {
     throw new Error('Notification ids must be uuids');
+  }
+  if (
+    draft.nextAttemptAt !== undefined &&
+    Number.isNaN(draft.nextAttemptAt.getTime())
+  ) {
+    throw new Error('Reminder time is invalid');
   }
   if (draft.channel !== 'email' && draft.channel !== 'sms') {
     throw new Error('Notification channel must be email or sms');
@@ -87,6 +95,7 @@ export function notificationParameters(draft: NotificationDraft): {
     channel: draft.channel,
     payload: encoded,
     correlationId: draft.correlationId,
+    nextAttemptAt: draft.nextAttemptAt ?? null,
   };
 }
 

@@ -90,8 +90,10 @@ describe('notification outbox', () => {
     ).confirm(actor, '60000000-0000-4000-8000-000000000001', 'confirm-key');
     expect(decision.replayed).toBe(false);
     expect(open).toBe(false);
-    expect(saved).toHaveLength(1);
-    expect(saved[0]?.payload.kind).toBe('confirmation');
+    expect(saved.map((row) => row.payload.kind)).toEqual([
+      'confirmation',
+      'reminder',
+    ]);
     expect(saved[0]?.payload).not.toHaveProperty('password');
     expect(provider).not.toHaveBeenCalled();
   });

@@ -6,8 +6,8 @@ import type { DeliveryUpdate } from '../domain/providerRetry';
 import { safeProviderError } from '../domain/providerRetry';
 
 export const INSERT_NOTIFICATION_SQL = `INSERT INTO notifications (
-  appointment_id, channel, payload, correlation_id
-) VALUES ($1, $2, $3::jsonb, $4)`;
+  appointment_id, channel, payload, correlation_id, next_attempt_at
+) VALUES ($1, $2, $3::jsonb, $4, COALESCE($5::timestamptz, now()))`;
 
 export const CLAIM_NOTIFICATIONS_SQL = `SELECT id, appointment_id, channel, payload,
        attempt_count, correlation_id
@@ -28,6 +28,10 @@ SET attempt_count = attempt_count + 1,
     next_attempt_at = $2,
     last_error = $3
 WHERE id = $1 AND status = 'pending' AND attempt_count < 6`;
+
+export const DROP_NOTIFICATION_SQL = `UPDATE notifications
+SET status = 'dropped'
+WHERE id = $1 AND status = 'pending'`;
 
 export const FAIL_NOTIFICATION_SQL = `UPDATE notifications
 SET status = 'failed',
@@ -54,6 +58,7 @@ export async function insertNotification(
     values.channel,
     values.payload,
     values.correlationId,
+    values.nextAttemptAt,
   ]);
 }
 
@@ -103,6 +108,10 @@ export async function applyDeliveryUpdate(
 ): Promise<void> {
   if (update.outcome === 'sent') {
     await client.query(MARK_SENT_SQL, [update.id]);
+    return;
+  }
+  if (update.outcome === 'dropped') {
+    await client.query(DROP_NOTIFICATION_SQL, [update.id]);
     return;
   }
   const error = safeProviderError(update.error ?? 'Provider request failed');

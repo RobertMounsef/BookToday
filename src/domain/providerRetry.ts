@@ -2,7 +2,7 @@ export const MAX_PROVIDER_ATTEMPTS = 6;
 
 export type DeliveryUpdate = {
   id: string;
-  outcome: 'sent' | 'retry' | 'failed';
+  outcome: 'sent' | 'retry' | 'failed' | 'dropped';
   nextAttemptAt?: Date;
   error?: string;
 };
