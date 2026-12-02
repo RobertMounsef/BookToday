@@ -3,6 +3,7 @@ import { loadConfig } from './config';
 import { PgAppointmentRepository } from './data/pgAppointmentRepository';
 import { PgDiscoveryRepository } from './data/pgDiscoveryRepository';
 import { PgNaiveHoldRepository } from './data/pgNaiveHoldRepository';
+import { PgNotificationRepository } from './data/pgNotificationRepository';
 import { runPendingMigrations } from './data/migrate';
 import { seedDemoClinicFromUrl } from './data/seed';
 import { PgUserRepository } from './data/pgUserRepository';
@@ -12,6 +13,7 @@ import {
   recordCancellationNotice,
   recordConfirmationNotification,
 } from './domain/appointments';
+import { FailedNotificationsService } from './domain/failedNotifications';
 import { reminderDemoDelayMs, reminderLeadMs } from './domain/reminders';
 import { AuthService } from './domain/auth';
 import { DiscoveryService } from './domain/discovery';
@@ -42,6 +44,9 @@ async function main(): Promise<void> {
       recordCancellationNotice,
       reminderLeadMs(),
       reminderDemoDelayMs(),
+    ),
+    failedNotifications: new FailedNotificationsService(
+      new PgNotificationRepository(config.databaseUrl),
     ),
     auth: new AuthService(new PgUserRepository(config.databaseUrl), tokens),
     tokens,

@@ -1,4 +1,8 @@
 import pg from 'pg';
+import type {
+  FailedNotification,
+  FailedNotificationRecords,
+} from '../domain/failedNotifications';
 import type { ClaimBatch } from '../domain/workerLoop';
 import type { ClaimedNotification, NotificationDraft } from '../domain/outbox';
 import { notificationParameters } from '../domain/outbox';
@@ -45,6 +49,31 @@ SET status = 'failed',
     last_error = $2
 WHERE id = $1 AND status = 'pending'`;
 
+const FAILED_NOTIFICATION_SELECT = `SELECT n.id,
+       n.appointment_id,
+       p.clinic_id,
+       a.patient_id,
+       s.practitioner_id,
+       a.service_id,
+       s.starts_at,
+       n.channel,
+       n.status,
+       n.attempt_count,
+       n.last_error,
+       n.correlation_id,
+       n.created_at
+FROM notifications n
+JOIN appointments a ON a.id = n.appointment_id
+JOIN time_slots s ON s.id = a.time_slot_id
+JOIN practitioners p ON p.id = s.practitioner_id`;
+
+export const LIST_FAILED_NOTIFICATIONS_SQL = `${FAILED_NOTIFICATION_SELECT}
+WHERE n.status = 'failed' AND p.clinic_id = $1
+ORDER BY n.created_at DESC, n.id`;
+
+export const FIND_FAILED_NOTIFICATION_SQL = `${FAILED_NOTIFICATION_SELECT}
+WHERE n.status = 'failed' AND n.id = $1`;
+
 type ClaimRow = {
   id: string;
   appointment_id: string;
@@ -52,6 +81,22 @@ type ClaimRow = {
   payload: unknown;
   attempt_count: number;
   correlation_id: string;
+};
+
+type FailedNotificationRow = {
+  id: string;
+  appointment_id: string;
+  clinic_id: string;
+  patient_id: string;
+  practitioner_id: string;
+  service_id: string;
+  starts_at: Date;
+  channel: 'email' | 'sms';
+  status: 'failed';
+  attempt_count: number;
+  last_error: string | null;
+  correlation_id: string;
+  created_at: Date;
 };
 
 export async function insertNotification(
@@ -68,8 +113,37 @@ export async function insertNotification(
   ]);
 }
 
-export class PgNotificationRepository {
+export class PgNotificationRepository implements FailedNotificationRecords {
   constructor(private readonly databaseUrl: string) {}
+
+  async listFailedByClinic(clinicId: string): Promise<FailedNotification[]> {
+    const client = new pg.Client({ connectionString: this.databaseUrl });
+    await client.connect();
+    try {
+      const result = await client.query<FailedNotificationRow>(
+        LIST_FAILED_NOTIFICATIONS_SQL,
+        [clinicId],
+      );
+      return result.rows.map(failedFromRow);
+    } finally {
+      await client.end().catch(() => undefined);
+    }
+  }
+
+  async findFailedById(id: string): Promise<FailedNotification | null> {
+    const client = new pg.Client({ connectionString: this.databaseUrl });
+    await client.connect();
+    try {
+      const result = await client.query<FailedNotificationRow>(
+        FIND_FAILED_NOTIFICATION_SQL,
+        [id],
+      );
+      const row = result.rows[0];
+      return row ? failedFromRow(row) : null;
+    } finally {
+      await client.end().catch(() => undefined);
+    }
+  }
 
   async claim(): Promise<ClaimBatch> {
     const client = new pg.Client({ connectionString: this.databaseUrl });
@@ -140,6 +214,24 @@ function claimedFromRow(row: ClaimRow): ClaimedNotification {
     payload: payloadRecord(row.payload),
     attemptCount: Number(row.attempt_count),
     correlationId: row.correlation_id,
+  };
+}
+
+function failedFromRow(row: FailedNotificationRow): FailedNotification {
+  return {
+    id: row.id,
+    appointmentId: row.appointment_id,
+    clinicId: row.clinic_id,
+    patientId: row.patient_id,
+    practitionerId: row.practitioner_id,
+    serviceId: row.service_id,
+    startsAt: new Date(row.starts_at),
+    channel: row.channel,
+    status: 'failed',
+    attemptCount: Number(row.attempt_count),
+    lastError: row.last_error,
+    correlationId: row.correlation_id,
+    createdAt: new Date(row.created_at),
   };
 }
 
