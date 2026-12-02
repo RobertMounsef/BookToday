@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { NotificationDraft } from './outbox';
+import type { NotificationChannel, NotificationDraft } from './outbox';
 
 export const DEFAULT_REMINDER_LEAD_MS = 24 * 60 * 60 * 1000;
 export const DEFAULT_REMINDER_DROP_BEFORE_MS = 60 * 60 * 1000;
@@ -46,7 +46,11 @@ export function reminderDemoDelayMs(
 }
 
 export function reminderDraft(
-  appointment: { id: string; startsAt: Date },
+  appointment: {
+    id: string;
+    startsAt: Date;
+    preferredChannel?: NotificationChannel;
+  },
   leadMs: number,
   timing?: { now: Date; demoDelayMs?: number; correlationId?: string },
 ): NotificationDraft {
@@ -62,7 +66,7 @@ export function reminderDraft(
   }
   return {
     appointmentId: appointment.id,
-    channel: 'email',
+    channel: appointment.preferredChannel ?? 'email',
     payload,
     correlationId: timing?.correlationId ?? randomUUID(),
     nextAttemptAt:
