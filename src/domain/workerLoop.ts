@@ -1,17 +1,9 @@
 import type { ClaimedNotification, NotificationProvider } from './outbox';
-
-export async function deliverAll(
-  rows: ClaimedNotification[],
-  provider: NotificationProvider,
-): Promise<void> {
-  for (const row of rows) {
-    await provider.send(row);
-  }
-}
+import { planFailure, type DeliveryUpdate } from './providerRetry';
 
 export type ClaimBatch = {
   rows: ClaimedNotification[];
-  finish(): Promise<void>;
+  finish(results: DeliveryUpdate[]): Promise<void>;
   abort(): Promise<void>;
 };
 
@@ -25,8 +17,24 @@ export async function runWorker(input: {
     let batch: ClaimBatch | undefined;
     try {
       batch = await input.claim();
-      await deliverAll(batch.rows, input.provider);
-      await batch.finish();
+      const now = new Date();
+      const results: DeliveryUpdate[] = [];
+      for (const row of batch.rows) {
+        try {
+          await input.provider.send(row);
+          results.push({ id: row.id, outcome: 'sent' });
+        } catch (error) {
+          results.push(
+            planFailure(
+              row.id,
+              row.attemptCount,
+              redactWorkerError(error),
+              now,
+            ),
+          );
+        }
+      }
+      await batch.finish(results);
       batch = undefined;
       if (!input.shouldStop()) {
         await input.sleep(1000);
