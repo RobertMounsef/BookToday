@@ -49,6 +49,15 @@ Wait for `BookToday API listening on port 3000`. Startup waits for Postgres, run
 
 `docker compose down` stops the stack and keeps the `booktoday-pg` volume. `docker compose down -v` deletes the volume.
 
+Check liveness and readiness without a bearer token:
+
+```bash
+curl http://localhost:3000/healthz
+curl http://localhost:3000/readyz
+```
+
+`/healthz` returns `200` when the Node process is up. `/readyz` returns `200` only when Postgres is reachable and every file in `migrations/` has been applied; otherwise it returns `503`.
+
 The test page, from a second terminal:
 
 ```bash

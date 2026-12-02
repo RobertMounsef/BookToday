@@ -11,6 +11,7 @@ export const PROBLEM_CODES = [
   'start_not_on_boundary',
   'idempotency_key_reuse',
   'rate_limited',
+  'service_unavailable',
   'internal_error',
 ] as const;
 
