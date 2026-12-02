@@ -1,5 +1,7 @@
 import type { ClaimedNotification, NotificationProvider } from './outbox';
 
+export const PROVIDER_TIMEOUT_MS = 3000;
+
 const UUID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -55,11 +57,20 @@ export function httpProvider(
   return {
     async send(notification) {
       const request = providerRequest(notification, origin);
-      const response = await fetchImpl(request.url, {
-        method: 'POST',
-        headers: request.headers,
-        body: request.body,
-      });
+      let response: Response;
+      try {
+        response = await fetchImpl(request.url, {
+          method: 'POST',
+          headers: request.headers,
+          body: request.body,
+          signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
+        });
+      } catch (error) {
+        if (error instanceof Error && error.name === 'AbortError') {
+          throw new Error('Provider timed out', { cause: error });
+        }
+        throw new Error('Provider request failed', { cause: error });
+      }
       if (!response.ok) {
         throw new Error(`Provider returned ${response.status}`);
       }
