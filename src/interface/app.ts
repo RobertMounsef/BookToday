@@ -10,6 +10,7 @@ import { DomainError } from '../domain/errors';
 import type { FailedNotificationsService } from '../domain/failedNotifications';
 import type { HealthService } from '../domain/health';
 import type { HoldsService } from '../domain/holds';
+import type { Logger } from '../domain/logger';
 import {
   DEFAULT_DISCOVERY_RATE_LIMIT_PER_MIN,
   DEFAULT_HOLD_RATE_LIMIT_PER_MIN,
@@ -23,6 +24,7 @@ import {
   listAppointmentsController,
 } from './appointmentsController';
 import { createTokenController } from './authController';
+import { correlationMiddleware } from './correlationMiddleware';
 import {
   createAvailabilityController,
   createPractitionerController,
@@ -49,11 +51,13 @@ export type AppDependencies = {
   health?: HealthService;
   holdRateLimit?: RateLimiter;
   discoveryRateLimit?: RateLimiter;
+  logger?: Logger;
 };
 
 export function createApp(deps: AppDependencies = {}): express.Express {
   const app = express();
   app.disable('x-powered-by');
+  app.use(correlationMiddleware(deps.logger));
   app.use(express.json());
 
   app.use(

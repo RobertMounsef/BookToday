@@ -18,10 +18,15 @@ export function createAppointmentController(
     }
     try {
       const body = req.body as { holdId?: string };
+      const correlationId =
+        typeof res.locals.correlationId === 'string'
+          ? res.locals.correlationId
+          : undefined;
       const decision = await appointments.confirm(
         actor,
         body.holdId ?? '',
         req.header('Idempotency-Key') ?? '',
+        correlationId,
       );
       res
         .status(decision.replayed ? 200 : 201)
@@ -88,10 +93,15 @@ export function cancelAppointmentController(
       return;
     }
     try {
+      const correlationId =
+        typeof res.locals.correlationId === 'string'
+          ? res.locals.correlationId
+          : undefined;
       const appointment = await appointments.cancel(
         actor,
         pathId(req.params.id),
         Number(req.query.version),
+        correlationId,
       );
       res.status(200).json(appointmentJson(appointment));
     } catch (error) {

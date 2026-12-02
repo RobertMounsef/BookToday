@@ -1,10 +1,8 @@
 // Requests travel interface -> domain -> data. This folder turns HTTP into a domain call and a domain result back into HTTP.
 
+import { randomUUID } from 'node:crypto';
 import type { ErrorRequestHandler, Response } from 'express';
 import { DomainError, isProblemCode, type ProblemCode } from '../domain/errors';
-
-// Replaced when correlation-id logging exists. Kept stable so clients can rely on the field.
-export const CORRELATION_ID_PLACEHOLDER = 'pending';
 
 export type { ProblemCode };
 
@@ -43,6 +41,11 @@ export function sendProblem(
   code: ProblemCode,
   detail: string,
 ): void {
+  const correlationId =
+    typeof res.locals.correlationId === 'string' &&
+    res.locals.correlationId.length > 0
+      ? res.locals.correlationId
+      : randomUUID();
   res
     .status(status)
     .type('application/problem+json')
@@ -52,7 +55,7 @@ export function sendProblem(
       status,
       detail,
       code,
-      correlationId: CORRELATION_ID_PLACEHOLDER,
+      correlationId,
     });
 }
 

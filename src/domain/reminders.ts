@@ -48,7 +48,7 @@ export function reminderDemoDelayMs(
 export function reminderDraft(
   appointment: { id: string; startsAt: Date },
   leadMs: number,
-  timing?: { now: Date; demoDelayMs?: number },
+  timing?: { now: Date; demoDelayMs?: number; correlationId?: string },
 ): NotificationDraft {
   const demoDelayMs = timing?.demoDelayMs;
   const now = timing?.now ?? new Date();
@@ -64,7 +64,7 @@ export function reminderDraft(
     appointmentId: appointment.id,
     channel: 'email',
     payload,
-    correlationId: randomUUID(),
+    correlationId: timing?.correlationId ?? randomUUID(),
     nextAttemptAt:
       demoDelayMs === undefined
         ? new Date(appointment.startsAt.getTime() - leadMs)

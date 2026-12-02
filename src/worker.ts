@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import { PgNotificationRepository } from './data/pgNotificationRepository';
 import { httpProvider } from './domain/httpProvider';
+import { defaultLogger } from './domain/logger';
 import type { NotificationProvider } from './domain/outbox';
 import { redactWorkerError, runWorker } from './domain/workerLoop';
 import { reminderDropBeforeMs } from './domain/reminders';
@@ -40,19 +41,22 @@ async function main(): Promise<void> {
   process.on('SIGINT', () => {
     stopped = true;
   });
-  console.log('BookToday worker listening for notifications');
+  defaultLogger.info('worker_started', {
+    message: 'BookToday worker listening for notifications',
+  });
   await runWorker({
     claim: () => repository.claim(),
     provider: providerFromEnv(),
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     shouldStop: () => stopped,
     dropBeforeMs: reminderDropBeforeMs(),
+    logger: defaultLogger,
   });
 }
 
 if (require.main === module) {
   main().catch((error: unknown) => {
-    console.error(redactWorkerError(error));
+    defaultLogger.error('worker_fatal', { detail: redactWorkerError(error) });
     process.exit(1);
   });
 }

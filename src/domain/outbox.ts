@@ -31,10 +31,13 @@ const SECRET_KEYS = new Set([
   'jwt',
 ]);
 
-export function confirmationDraft(appointment: {
-  id: string;
-  startsAt: Date;
-}): NotificationDraft {
+export function confirmationDraft(
+  appointment: {
+    id: string;
+    startsAt: Date;
+  },
+  correlationId: string = randomUUID(),
+): NotificationDraft {
   return {
     appointmentId: appointment.id,
     channel: 'email',
@@ -43,13 +46,16 @@ export function confirmationDraft(appointment: {
       appointmentId: appointment.id,
       startsAt: appointment.startsAt.toISOString(),
     },
-    correlationId: randomUUID(),
+    correlationId,
   };
 }
 
-export function cancellationDraft(appointment: {
-  id: string;
-}): NotificationDraft {
+export function cancellationDraft(
+  appointment: {
+    id: string;
+  },
+  correlationId: string = randomUUID(),
+): NotificationDraft {
   return {
     appointmentId: appointment.id,
     channel: 'email',
@@ -57,7 +63,7 @@ export function cancellationDraft(appointment: {
       kind: 'cancellation',
       appointmentId: appointment.id,
     },
-    correlationId: randomUUID(),
+    correlationId,
   };
 }
 

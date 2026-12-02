@@ -20,6 +20,7 @@ import { reminderDemoDelayMs, reminderLeadMs } from './domain/reminders';
 import { AuthService } from './domain/auth';
 import { DiscoveryService } from './domain/discovery';
 import { HoldsService } from './domain/holds';
+import { defaultLogger } from './domain/logger';
 import { RateLimiter } from './domain/rateLimit';
 import { Hs256Tokens } from './domain/tokens';
 import { createApp } from './interface/app';
@@ -63,12 +64,15 @@ async function main(): Promise<void> {
     }),
   });
   app.listen(config.port, () => {
-    console.log(`BookToday API listening on port ${config.port}`);
+    defaultLogger.info('api_started', {
+      port: config.port,
+      message: `BookToday API listening on port ${config.port}`,
+    });
   });
 }
 
 main().catch((error: unknown) => {
   const message = error instanceof Error ? error.message : 'Startup failed';
-  console.error(message);
+  defaultLogger.error('api_startup_failed', { detail: message });
   process.exit(1);
 });
