@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { allAppointmentsRange } from './clinicDay';
 import {
   DEMO_LOGINS,
@@ -20,6 +20,7 @@ type Appointment = {
   practitionerId: string;
   serviceId: string;
   startsAt: string;
+  preferredChannel?: string;
 };
 type SavedBooking = {
   holdId: string;
@@ -32,12 +33,22 @@ type CheckLine = { title: string; ok: boolean; text: string };
 
 const INTAKE = DEMO_SERVICES[0].id;
 const NORA = DEMO_PRACTITIONERS[0].id;
+const OTHER_CLINIC = '10000000-0000-4000-8000-000000000099';
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+type ApiResult = {
+  status: number;
+  body: unknown;
+  correlationId: string | null;
+  retryAfter: string | null;
+};
 
 async function callApi(
   path: string,
   token: string | null,
   init: RequestInit = {},
-): Promise<{ status: number; body: unknown }> {
+): Promise<ApiResult> {
   const headers = new Headers(init.headers);
   if (init.body) {
     headers.set('content-type', 'application/json');
@@ -45,9 +56,14 @@ async function callApi(
   if (token) {
     headers.set('authorization', `Bearer ${token}`);
   }
-  const response = await fetch(path, { ...init, headers });
+  const response = await fetch(path, { ...init, headers, cache: 'no-store' });
   const body = (await response.json().catch(() => ({}))) as unknown;
-  return { status: response.status, body };
+  return {
+    status: response.status,
+    body,
+    correlationId: response.headers.get('x-correlation-id'),
+    retryAfter: response.headers.get('retry-after'),
+  };
 }
 
 async function signIn(email: string, password: string): Promise<string> {
@@ -257,6 +273,235 @@ async function checkCancel(saved: SavedBooking): Promise<CheckLine> {
   );
 }
 
+async function checkHealth(): Promise<CheckLine> {
+  const live = await callApi('/healthz', null);
+  const ready = await callApi('/readyz', null);
+  const liveBody = live.body as { status?: string };
+  const readyBody = ready.body as { status?: string };
+  const ok =
+    live.status === 200 &&
+    liveBody.status === 'ok' &&
+    ready.status === 200 &&
+    readyBody.status === 'ready';
+  return line(
+    'Health',
+    ok,
+    ok
+      ? '200 from /healthz and /readyz. Neither call sent a token.'
+      : `Liveness ${problemText(live.status, live.body)}. Readiness ${problemText(ready.status, ready.body)}.`,
+  );
+}
+
+async function checkCorrelation(): Promise<CheckLine> {
+  const result = await callApi('/v1/holds', null, {
+    method: 'POST',
+    headers: { 'idempotency-key': crypto.randomUUID() },
+    body: JSON.stringify({
+      practitionerId: NORA,
+      serviceId: INTAKE,
+      startsAt: '2026-11-16T15:00:00.000Z',
+    }),
+  });
+  const problem = result.body as Problem & { correlationId?: string };
+  const ok =
+    result.status === 401 &&
+    problem.correlationId === result.correlationId &&
+    UUID_PATTERN.test(problem.correlationId ?? '') &&
+    problem.correlationId !== 'pending';
+  return line(
+    'Correlation id',
+    ok,
+    ok
+      ? `The error body and the X-Correlation-Id header are both ${problem.correlationId}.`
+      : problemText(result.status, result.body),
+  );
+}
+
+async function holdAndConfirm(
+  token: string,
+  preferredChannel?: 'sms',
+): Promise<{ status: number; body: unknown }> {
+  const startsAt = await firstOpenSlot();
+  const held = await callApi('/v1/holds', token, {
+    method: 'POST',
+    headers: { 'idempotency-key': crypto.randomUUID() },
+    body: JSON.stringify({
+      practitionerId: NORA,
+      serviceId: INTAKE,
+      startsAt,
+    }),
+  });
+  const hold = held.body as { id?: string };
+  if ((held.status !== 201 && held.status !== 200) || !hold.id) {
+    return held;
+  }
+  const body = preferredChannel
+    ? { holdId: hold.id, preferredChannel }
+    : { holdId: hold.id };
+  return callApi('/v1/appointments', token, {
+    method: 'POST',
+    headers: { 'idempotency-key': crypto.randomUUID() },
+    body: JSON.stringify(body),
+  });
+}
+
+async function checkPreferredChannel(): Promise<CheckLine> {
+  const ada = await signIn(
+    DEMO_LOGINS.patient.email,
+    DEMO_LOGINS.patient.password,
+  );
+  const sms = await holdAndConfirm(ada, 'sms');
+  const smsAppointment = sms.body as Appointment;
+  const email = await holdAndConfirm(ada);
+  const emailAppointment = email.body as Appointment;
+  const ok =
+    sms.status === 201 &&
+    smsAppointment.preferredChannel === 'sms' &&
+    email.status === 201 &&
+    emailAppointment.preferredChannel === 'email';
+  return line(
+    'Notification channel',
+    ok,
+    ok
+      ? `201. Appointment ${smsAppointment.id} stored sms. Appointment ${emailAppointment.id} left the field out and stored email.`
+      : `SMS ${problemText(sms.status, sms.body)}. Email ${problemText(email.status, email.body)}.`,
+  );
+}
+
+async function checkReschedule(saved: SavedBooking): Promise<{
+  line: CheckLine;
+  saved: SavedBooking;
+}> {
+  const ada = await signIn(
+    DEMO_LOGINS.patient.email,
+    DEMO_LOGINS.patient.password,
+  );
+  const startsAt = await firstOpenSlot();
+  if (startsAt === saved.startsAt) {
+    return {
+      line: line(
+        'Reschedule',
+        false,
+        'The only open time is the one this appointment already has.',
+      ),
+      saved,
+    };
+  }
+  const moved = await callApi(
+    `/v1/appointments/${saved.appointmentId}/reschedule`,
+    ada,
+    {
+      method: 'POST',
+      headers: { 'idempotency-key': crypto.randomUUID() },
+      body: JSON.stringify({ startsAt, version: saved.version }),
+    },
+  );
+  const appointment = moved.body as Appointment;
+  const movedOk =
+    moved.status === 200 &&
+    appointment.startsAt === startsAt &&
+    appointment.state === 'booked' &&
+    appointment.version === saved.version + 1;
+  const stale = await callApi(
+    `/v1/appointments/${saved.appointmentId}/reschedule`,
+    ada,
+    {
+      method: 'POST',
+      headers: { 'idempotency-key': crypto.randomUUID() },
+      body: JSON.stringify({ startsAt, version: saved.version }),
+    },
+  );
+  const staleProblem = stale.body as Problem;
+  const staleOk =
+    stale.status === 409 && staleProblem.code === 'stale_appointment';
+  const ok = movedOk && staleOk;
+  return {
+    line: line(
+      'Reschedule',
+      ok,
+      ok
+        ? `200. Moved to ${formatClinicTime(startsAt)}, version ${appointment.version}. Sending the old version came back 409 stale_appointment.`
+        : `Move ${problemText(moved.status, moved.body)}. Old version ${problemText(stale.status, stale.body)}.`,
+    ),
+    saved: movedOk
+      ? { ...saved, version: appointment.version, startsAt }
+      : saved,
+  };
+}
+
+async function checkFailedNotifications(): Promise<CheckLine> {
+  const ada = await signIn(
+    DEMO_LOGINS.patient.email,
+    DEMO_LOGINS.patient.password,
+  );
+  const patient = await callApi('/v1/notifications/failed', ada);
+  const patientProblem = patient.body as Problem;
+  const staff = await signIn(
+    DEMO_LOGINS.staff.email,
+    DEMO_LOGINS.staff.password,
+  );
+  const list = await callApi('/v1/notifications/failed', staff);
+  const rows = (list.body as { notifications?: unknown[] }).notifications ?? [];
+  const otherClinic = await callApi(
+    `/v1/notifications/failed?clinicId=${OTHER_CLINIC}`,
+    staff,
+  );
+  const otherProblem = otherClinic.body as Problem;
+  const ok =
+    patient.status === 404 &&
+    patientProblem.code === 'not_found' &&
+    list.status === 200 &&
+    Array.isArray(rows) &&
+    otherClinic.status === 404 &&
+    otherProblem.code === 'not_found';
+  return line(
+    'Failed notifications',
+    ok,
+    ok
+      ? `Staff received 200 and ${rows.length} failed row${rows.length === 1 ? '' : 's'}. Ada and a staff request for another clinic both received 404 not_found.`
+      : `Ada ${problemText(patient.status, patient.body)}. Staff ${problemText(list.status, list.body)}. Other clinic ${problemText(otherClinic.status, otherClinic.body)}.`,
+  );
+}
+
+async function checkRateLimit(): Promise<CheckLine> {
+  const before = await readRateLimit();
+  if (before === false) {
+    await writeRateLimit(true);
+  }
+  const ada = await signIn(
+    DEMO_LOGINS.patient.email,
+    DEMO_LOGINS.patient.password,
+  );
+  let limited: ApiResult | null = null;
+  for (let attempt = 1; attempt <= 15; attempt += 1) {
+    const result = await callApi('/v1/holds', ada, {
+      method: 'POST',
+      headers: { 'idempotency-key': crypto.randomUUID() },
+      body: JSON.stringify({
+        practitionerId: NORA,
+        serviceId: INTAKE,
+        startsAt: '2026-01-12T03:00:00.000Z',
+      }),
+    });
+    if (result.status === 429) {
+      limited = result;
+      break;
+    }
+  }
+  const problem = limited?.body as Problem | undefined;
+  const ok = limited?.status === 429 && problem?.code === 'rate_limited';
+  if (before === false) {
+    await writeRateLimit(false);
+  }
+  return line(
+    'Hold rate limit',
+    ok,
+    ok
+      ? `429 rate_limited. The request past the per-minute hold limit did not place a hold.${limited?.retryAfter ? ` Retry-After is ${limited.retryAfter} seconds.` : ''}`
+      : 'Fifteen hold requests stayed under the limit. Put HOLD_RATE_LIMIT_PER_MIN back to 10 and start the API again.',
+  );
+}
+
 function describeRace(output: string): CheckLine {
   const verdict = raceVerdict(output);
   return line(
@@ -266,7 +511,60 @@ function describeRace(output: string): CheckLine {
   );
 }
 
+async function readRateLimit(): Promise<boolean | null> {
+  const staff = await signIn(
+    DEMO_LOGINS.staff.email,
+    DEMO_LOGINS.staff.password,
+  );
+  const result = await callApi('/demo/rate-limit', staff);
+  const enabled = (result.body as { enabled?: boolean }).enabled;
+  if (result.status !== 200 || typeof enabled !== 'boolean') {
+    return null;
+  }
+  return enabled;
+}
+
+async function writeRateLimit(enabled: boolean): Promise<boolean> {
+  const staff = await signIn(
+    DEMO_LOGINS.staff.email,
+    DEMO_LOGINS.staff.password,
+  );
+  const result = await callApi('/demo/rate-limit', staff, {
+    method: 'POST',
+    body: JSON.stringify({ enabled }),
+  });
+  return result.status === 200;
+}
+
 async function checkRace(): Promise<CheckLine> {
+  const before = await readRateLimit();
+  if (before === null) {
+    return line(
+      '50 holds at once',
+      false,
+      'The rate-limit switch is not available. Restart the API with docker compose up --build, then try again.',
+    );
+  }
+  if (before) {
+    const paused = await writeRateLimit(false);
+    if (!paused) {
+      return line(
+        '50 holds at once',
+        false,
+        'Could not turn the rate limit off for the race.',
+      );
+    }
+  }
+  try {
+    return await runRace();
+  } finally {
+    if (before) {
+      await writeRateLimit(true);
+    }
+  }
+}
+
+async function runRace(): Promise<CheckLine> {
   const response = await fetch('/demo/race', { method: 'POST' });
   if (!response.ok) {
     return line(
@@ -291,6 +589,18 @@ export function Checks() {
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState<SavedBooking | null>(null);
   const [lines, setLines] = useState<CheckLine[]>([]);
+  const [rateLimitOn, setRateLimitOn] = useState(true);
+
+  useEffect(() => {
+    if (!who) {
+      return;
+    }
+    void readRateLimit().then((enabled) => {
+      if (enabled !== null) {
+        setRateLimitOn(enabled);
+      }
+    });
+  }, [who]);
 
   async function login(kind: keyof typeof DEMO_LOGINS, label: string) {
     setBusy(true);
@@ -359,6 +669,10 @@ export function Checks() {
     setLines([]);
     const next: CheckLine[] = [];
     try {
+      next.push(await checkHealth());
+      setLines([...next]);
+      next.push(await checkCorrelation());
+      setLines([...next]);
       next.push(await checkUnauthorized());
       setLines([...next]);
       const booked = await checkBook();
@@ -372,7 +686,15 @@ export function Checks() {
         setLines([...next]);
         next.push(await checkStaff(booked.saved.appointmentId));
         setLines([...next]);
-        const cancelled = await checkCancel(booked.saved);
+        next.push(await checkPreferredChannel());
+        setLines([...next]);
+        const moved = await checkReschedule(booked.saved);
+        setSaved(moved.saved);
+        next.push(moved.line);
+        setLines([...next]);
+        next.push(await checkFailedNotifications());
+        setLines([...next]);
+        const cancelled = await checkCancel(moved.saved);
         if (cancelled.ok) {
           setSaved(null);
         }
@@ -432,7 +754,7 @@ export function Checks() {
             on their own.
           </p>
           <button type="button" disabled={busy} onClick={() => void runAll()}>
-            Run all except the race
+            Run all except the race and the rate limit
           </button>
           <h2>One at a time</h2>
           <button
@@ -479,19 +801,146 @@ export function Checks() {
           >
             Cancel that booking
           </button>
+          <h2>Health, messages, and reschedule</h2>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void run(checkHealth)}
+          >
+            Check health
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void run(checkCorrelation)}
+          >
+            Check the correlation id
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void run(checkPreferredChannel)}
+          >
+            Book with sms and with email
+          </button>
+          <button
+            type="button"
+            disabled={busy || !saved}
+            onClick={() =>
+              void (async () => {
+                if (!saved) {
+                  return;
+                }
+                setBusy(true);
+                try {
+                  const moved = await checkReschedule(saved);
+                  setSaved(moved.saved);
+                  setLines((current) => [...current, moved.line]);
+                } catch (error) {
+                  setLines((current) => [
+                    ...current,
+                    line(
+                      'Reschedule',
+                      false,
+                      error instanceof Error
+                        ? error.message
+                        : 'The API did not answer.',
+                    ),
+                  ]);
+                } finally {
+                  setBusy(false);
+                }
+              })()
+            }
+          >
+            Reschedule that booking
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void run(checkFailedNotifications)}
+          >
+            List failed notifications
+          </button>
+          <h2>Rate limit</h2>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() =>
+              void (async () => {
+                setBusy(true);
+                try {
+                  const next = !rateLimitOn;
+                  const savedSetting = await writeRateLimit(next);
+                  if (!savedSetting) {
+                    setLines((current) => [
+                      ...current,
+                      line(
+                        'Rate limit switch',
+                        false,
+                        'Could not change the rate limit. Restart the API with docker compose up --build.',
+                      ),
+                    ]);
+                    return;
+                  }
+                  setRateLimitOn(next);
+                  setLines((current) => [
+                    ...current,
+                    line(
+                      'Rate limit switch',
+                      true,
+                      next
+                        ? 'Rate limit is on. Holds stop after about 10 per minute.'
+                        : 'Rate limit is off. The 50-hold race can finish.',
+                    ),
+                  ]);
+                } finally {
+                  setBusy(false);
+                }
+              })()
+            }
+          >
+            {rateLimitOn ? 'Turn rate limit off' : 'Turn rate limit on'}
+          </button>
+          <p className="note">
+            Rate limit is {rateLimitOn ? 'on' : 'off'}. Staff is the only role
+            that can change it.
+          </p>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void run(checkRateLimit)}
+          >
+            Cross the hold limit
+          </button>
+          <p className="note">
+            Sends holds until the API answers 429. The default limit is 10 per
+            minute. Wait a minute before booking again. The times used here are
+            outside working hours, so none of them become a real hold.
+          </p>
           <h2>Race</h2>
           <button
             type="button"
             disabled={busy}
-            onClick={() => void run(checkRace)}
+            onClick={() =>
+              void run(checkRace).then(() =>
+                readRateLimit().then((enabled) => {
+                  if (enabled !== null) {
+                    setRateLimitOn(enabled);
+                  }
+                }),
+              )
+            }
           >
             Send 50 holds at once
           </button>
           <p className="note">
             This uses the same script as <code>npm.cmd run race:holds</code>.
-            Protected mode prints one 201, forty-nine 409s, and one held row.
-            Naive mode prints fifty 201s and one held row. Switch mode by
-            restarting Docker with <code>HOLDS_LOCKING</code>.
+            The button turns the rate limit off for the run, then puts it back,
+            so protected mode can print one 201 and forty-nine 409s. Leave the
+            switch off if you run that script from a terminal. Naive mode prints
+            fifty 201s and one held row. Switch that mode by restarting Docker
+            with <code>HOLDS_LOCKING</code>.
           </p>
           <h2>Restart</h2>
           <p className="note">

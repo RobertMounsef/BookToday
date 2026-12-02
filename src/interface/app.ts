@@ -15,6 +15,7 @@ import {
   DEFAULT_DISCOVERY_RATE_LIMIT_PER_MIN,
   DEFAULT_HOLD_RATE_LIMIT_PER_MIN,
   RateLimiter,
+  RateLimitSwitch,
 } from '../domain/rateLimit';
 import type { Hs256Tokens } from '../domain/tokens';
 import {
@@ -38,6 +39,10 @@ import {
 } from './notificationsController';
 import { problemErrorHandler, sendProblem } from './problem';
 import { rateLimitByActor, rateLimitByIp } from './rateLimitMiddleware';
+import {
+  readRateLimitSwitchController,
+  setRateLimitSwitchController,
+} from './rateLimitSwitchController';
 import { requireActor } from './requireActor';
 
 export type AppDependencies = {
@@ -52,14 +57,35 @@ export type AppDependencies = {
   health?: HealthService;
   holdRateLimit?: RateLimiter;
   discoveryRateLimit?: RateLimiter;
+  rateLimitSwitch?: RateLimitSwitch;
   logger?: Logger;
 };
 
 export function createApp(deps: AppDependencies = {}): express.Express {
   const app = express();
   app.disable('x-powered-by');
+  const rateLimitSwitch = deps.rateLimitSwitch ?? new RateLimitSwitch();
+  const guard: RequestHandler = deps.tokens
+    ? requireActor(deps.tokens)
+    : (_req, _res, next) => {
+        next(
+          new DomainError('unauthorized', 'A valid bearer token is required.'),
+        );
+      };
+
   app.use(correlationMiddleware(deps.logger));
   app.use(express.json());
+  // Outside the OpenAPI contract. Staff uses it to pause the limit for the race.
+  app.get(
+    '/demo/rate-limit',
+    guard,
+    readRateLimitSwitchController(rateLimitSwitch),
+  );
+  app.post(
+    '/demo/rate-limit',
+    guard,
+    setRateLimitSwitchController(rateLimitSwitch),
+  );
 
   app.use(
     middleware({
@@ -81,6 +107,7 @@ export function createApp(deps: AppDependencies = {}): express.Express {
   const discoveryLimit = rateLimitByIp(
     deps.discoveryRateLimit ??
       new RateLimiter({ limit: DEFAULT_DISCOVERY_RATE_LIMIT_PER_MIN }),
+    rateLimitSwitch,
   );
   if (deps.discovery) {
     app.get(
@@ -95,17 +122,10 @@ export function createApp(deps: AppDependencies = {}): express.Express {
     );
   }
 
-  const guard: RequestHandler = deps.tokens
-    ? requireActor(deps.tokens)
-    : (_req, _res, next) => {
-        next(
-          new DomainError('unauthorized', 'A valid bearer token is required.'),
-        );
-      };
-
   const holdLimit = rateLimitByActor(
     deps.holdRateLimit ??
       new RateLimiter({ limit: DEFAULT_HOLD_RATE_LIMIT_PER_MIN }),
+    rateLimitSwitch,
   );
 
   // The guard runs after OpenAPI validation, so a bad body is still 400.

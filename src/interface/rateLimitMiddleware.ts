@@ -3,7 +3,7 @@
 import type { Request, RequestHandler } from 'express';
 import type { Actor } from '../domain/actor';
 import { DomainError } from '../domain/errors';
-import type { RateLimiter } from '../domain/rateLimit';
+import type { RateLimiter, RateLimitSwitch } from '../domain/rateLimit';
 
 function clientIp(req: Request): string {
   return req.ip || req.socket.remoteAddress || 'unknown';
@@ -11,9 +11,14 @@ function clientIp(req: Request): string {
 
 function enforce(
   limiter: RateLimiter,
+  rateLimitSwitch: RateLimitSwitch,
   keyOf: (req: Request, actor?: Actor) => string,
 ): RequestHandler {
   return (req, res, next) => {
+    if (!rateLimitSwitch.isEnabled()) {
+      next();
+      return;
+    }
     const actor = res.locals.actor as Actor | undefined;
     const decision = limiter.consume(keyOf(req, actor));
     if (!decision.allowed) {
@@ -30,10 +35,20 @@ function enforce(
   };
 }
 
-export function rateLimitByActor(limiter: RateLimiter): RequestHandler {
-  return enforce(limiter, (req, actor) => actor?.id ?? clientIp(req));
+export function rateLimitByActor(
+  limiter: RateLimiter,
+  rateLimitSwitch: RateLimitSwitch,
+): RequestHandler {
+  return enforce(
+    limiter,
+    rateLimitSwitch,
+    (req, actor) => actor?.id ?? clientIp(req),
+  );
 }
 
-export function rateLimitByIp(limiter: RateLimiter): RequestHandler {
-  return enforce(limiter, (req) => clientIp(req));
+export function rateLimitByIp(
+  limiter: RateLimiter,
+  rateLimitSwitch: RateLimitSwitch,
+): RequestHandler {
+  return enforce(limiter, rateLimitSwitch, (req) => clientIp(req));
 }

@@ -1,5 +1,8 @@
 // Requests travel interface -> domain -> data. Business rules live here, with no Express or SQL imports.
 
+import type { Actor } from './actor';
+import { DomainError } from './errors';
+
 export type RateLimitDecision = {
   allowed: boolean;
   remaining: number;
@@ -14,6 +17,30 @@ export type RateLimiterOptions = {
 
 export const DEFAULT_HOLD_RATE_LIMIT_PER_MIN = 10;
 export const DEFAULT_DISCOVERY_RATE_LIMIT_PER_MIN = 60;
+
+// One switch for the hold limit and the public discovery limit.
+// The checks page turns it off so the 50-hold race can finish.
+export class RateLimitSwitch {
+  private enabled: boolean;
+
+  constructor(enabled = true) {
+    this.enabled = enabled;
+  }
+
+  isEnabled(): boolean {
+    return this.enabled;
+  }
+
+  setEnabled(enabled: boolean): void {
+    this.enabled = enabled;
+  }
+}
+
+export function assertStaffCanToggleRateLimit(actor: Actor): void {
+  if (actor.role !== 'staff' || actor.clinicId.length === 0) {
+    throw new DomainError('not_found', 'Not found.');
+  }
+}
 const DEFAULT_WINDOW_MS = 60_000;
 
 export class RateLimiter {
