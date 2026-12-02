@@ -3,6 +3,7 @@
 
 import pg from 'pg';
 import type { BookingSession } from '../domain/appointments';
+import { insertNotification } from './pgNotificationRepository';
 import type { HoldSlot, NaiveHoldRepository } from '../domain/naiveHolds';
 import type {
   HoldSession,
@@ -132,6 +133,7 @@ export class PgNaiveHoldRepository implements NaiveHoldRepository {
             [slotId],
           );
         },
+        insertNotification: (draft) => insertNotification(client, draft),
       }),
     );
   }

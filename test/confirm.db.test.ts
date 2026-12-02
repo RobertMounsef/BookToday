@@ -1,6 +1,6 @@
 import 'dotenv/config';
 import pg from 'pg';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   AppointmentsService,
   type BookingSession,
@@ -8,6 +8,7 @@ import {
 } from '../src/domain/appointments';
 import { HoldsService } from '../src/domain/holds';
 import { PgNaiveHoldRepository } from '../src/data/pgNaiveHoldRepository';
+import { runPendingMigrations } from '../src/data/migrate';
 
 const databaseUrl = process.env.DATABASE_URL ?? '';
 const practitionerId = '30000000-0000-4000-8000-000000000001';
@@ -50,6 +51,13 @@ async function resetSlot(
   holdExpiresAt: Date,
 ): Promise<void> {
   await withClient(async (client) => {
+    await client.query(
+      `DELETE FROM notifications
+       WHERE appointment_id IN (
+         SELECT id FROM appointments WHERE time_slot_id = $1
+       )`,
+      [slot.id],
+    );
     await client.query('DELETE FROM appointments WHERE time_slot_id = $1', [
       slot.id,
     ]);
@@ -84,8 +92,19 @@ async function resetSlot(
 }
 
 describe('postgres confirm', () => {
+  beforeAll(async () => {
+    await runPendingMigrations(databaseUrl);
+  }, 20000);
+
   afterAll(async () => {
     await withClient(async (client) => {
+      await client.query(
+        `DELETE FROM notifications
+         WHERE appointment_id IN (
+           SELECT id FROM appointments WHERE time_slot_id = ANY($1::uuid[])
+         )`,
+        [slotIds],
+      );
       await client.query(
         'DELETE FROM appointments WHERE time_slot_id = ANY($1::uuid[])',
         [slotIds],

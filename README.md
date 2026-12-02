@@ -45,7 +45,7 @@ npm install
 docker compose up --build
 ```
 
-Wait for `BookToday API listening on port 3000`. Startup waits for Postgres, runs pending migrations, then seeds the demo clinic. A second start does not duplicate that data.
+Wait for `BookToday API listening on port 3000`. Startup waits for Postgres, runs pending migrations, then seeds the demo clinic. A second start does not duplicate that data. The same command starts the notification worker and a mock provider on port 4000. A booking response does not call the provider. `MOCK_DELAY_MS` delays the mock, and `MOCK_STATUS` makes it return that HTTP status. Set `PROVIDER_URL` to point the worker at a different provider without changing the booking transaction. `MOCK_STATUS=500` makes the mock fail. Five failures in a row open the worker's circuit breaker for 60 seconds. While it is open the worker does not call the provider, and a booking request still gets its normal response.
 
 `docker compose down` stops the stack and keeps the `booktoday-pg` volume. `docker compose down -v` deletes the volume.
 

@@ -15,6 +15,7 @@ import type {
   IdempotencyClaim,
 } from '../src/domain/protectedHolds';
 import type { Schedule } from '../src/domain/scheduleRules';
+import type { NotificationDraft } from '../src/domain/outbox';
 import { Hs256Tokens } from '../src/domain/tokens';
 import { createApp } from '../src/interface/app';
 
@@ -75,8 +76,17 @@ class BookingMemory implements ConfirmRepository {
     return run(this.session());
   }
 
+  notifications: NotificationDraft[] = [];
+
   async book<T>(run: (session: BookingSession) => Promise<T>): Promise<T> {
-    return run(this.session());
+    const staged: NotificationDraft[] = [];
+    const session = this.session();
+    session.insertNotification = async (draft) => {
+      staged.push(draft);
+    };
+    const result = await run(session);
+    this.notifications.push(...staged);
+    return result;
   }
 
   session(): BookingSession {
@@ -110,6 +120,7 @@ class BookingMemory implements ConfirmRepository {
         this.slot.holdExpiresAt = null;
         this.slot.heldByUserId = null;
       },
+      insertNotification: async () => undefined,
     };
   }
 
@@ -142,10 +153,12 @@ describe('confirm a hold', () => {
     expect(booked.appointment.state).toBe('booked');
     expect(notify).toHaveBeenCalledTimes(1);
     expect(repo.appointments).toBe(1);
+    expect(repo.notifications).toHaveLength(1);
 
     const replay = await appointments.confirm(actor, holdId, 'confirm-1');
     expect(replay.replayed).toBe(true);
     expect(repo.appointments).toBe(1);
+    expect(repo.notifications).toHaveLength(1);
     expect(notify).toHaveBeenCalledTimes(1);
 
     const expired = new BookingMemory();
