@@ -23,12 +23,17 @@ describe('AI log template', () => {
     }
   });
 
-  it('names the four mistakes and leaves the examples empty', () => {
+  it('names the four starter mistakes and includes the filled examples', () => {
     expect(text).toContain('does not hash the body');
     expect(text).toContain('read-then-insert race');
     expect(text).toContain('Authorization in the route handler');
     expect(text).toContain('provider retry without an idempotency key');
     const examples = text.split('## Examples')[1] ?? 'missing';
-    expect(examples.trim()).toBe('');
+    expect(examples).toContain('Unknown emails skipped the password check');
+    expect(examples).toContain('Holdability lived in the data layer');
+    expect(examples).toContain('Same idempotency key arriving twice at once');
+    expect(examples).toContain('Provider timeouts not handled as timeouts');
+    expect(examples).toContain('Reminder timing and cancelled visits');
+    expect(examples).toContain('How we used AI overall');
   });
 });
