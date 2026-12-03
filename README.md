@@ -14,11 +14,15 @@ Requests travel interface to domain to data. `src/interface` turns HTTP into a s
 
 - `POST /v1/auth/token` issues a 30-minute HS256 token. There is no signup.
 - Public discovery of practitioners and open times.
-- Hold, then confirm, with an Idempotency-Key. The same key and body replay. A different body is 422.
+- Hold (`POST /v1/holds`), then confirm (`POST /v1/appointments`). `GET /v1/appointments` lists them. `POST /v1/appointments/{id}/reschedule` moves one.
+- Holds, confirm, and reschedule require an Idempotency-Key. The same key and body replay. A missing key is 400 `invalid_request`. A reused key with a different body is 422.
+- Confirm accepts an optional `preferredChannel` (`email` or `sms`; the default is email).
 - `HOLDS_LOCKING=naive` shows the double-book race. `protected` locks the row so one hold wins.
 - Patients read and cancel only their own appointments. Staff do that only inside their clinic. Anyone else gets 404.
 - Cancel uses the appointment version. A stale version is 409.
-- The demo clinic, users, and slots are seeded on startup.
+- Staff can inspect failed deliveries at `GET /v1/notifications/failed` and `GET /v1/notifications/failed/{id}`.
+- Holds are rate-limited per caller, and discovery is rate-limited per IP. Crossing the limit is 429 `rate_limited`.
+- The demo clinic, users, and slots are seeded on startup. The seeded accounts are staff, Ada (patient), and Ben (patient).
 - A plain React page in `web` exercises the API.
 
 ## Setup
@@ -85,9 +89,9 @@ npm run lint:openapi
 npm run migrate
 ```
 
-`npm test` is Vitest. `npm run lint:openapi` checks `openapi.yaml`. `npm run migrate` runs `node-pg-migrate up` and applies the pending SQL files in `migrations/`. `docker compose up` and `npm run dev` already migrate on their own. The seed is not a separate command: those two call it after migrations. Demo passwords are in `.env.example`.
+`npm test` is Vitest. It needs Postgres running (`docker compose up`, with `DATABASE_URL` pointing at port 5433 as in `.env.example`). Some tests talk to the database. `npm run lint:openapi` checks `openapi.yaml`. `npm run migrate` runs `node-pg-migrate up` and applies the pending SQL files in `migrations/`. `docker compose up` and `npm run dev` already migrate on their own. The seed is not a separate command: those two call it after migrations. Demo passwords are in `.env.example`.
 
-The concurrency script needs the API up and `DATABASE_URL` on port 5433:
+The concurrency script needs the API up and `DATABASE_URL` on port 5433. Raise `HOLD_RATE_LIMIT_PER_MIN` first, as `.env.example` says, and recreate the API container; otherwise many of the 50 calls will be 429:
 
 ```bash
 npm run race:holds
@@ -107,7 +111,7 @@ PowerShell:
 $env:HOLDS_LOCKING='naive'; docker compose up --build
 ```
 
-Put `protected` back the same way before the locked run. The restart proof is `npx tsx scripts/restart-demo.ts`, described in `docs/RESTART.md`. The Monday demo script is `docs/DEMO.md`.
+Put `protected` back the same way before the locked run. The restart proof is `npx tsx scripts/restart-demo.ts`, described in `docs/RESTART.md`. The demo walkthrough is `docs/DEMO.md`.
 
 ## Contract check
 
@@ -117,8 +121,8 @@ With the API already listening, Schemathesis calls the running service and compa
 npm run contract:schemathesis
 ```
 
-A failure is a contract bug. Do not loosen `openapi.yaml` to hide it. Run the same command again after `preferredChannel` is added.
+A failure is a contract bug. Do not loosen `openapi.yaml` to hide it. Schemathesis still passes after the additive `preferredChannel` change (migration 007).
 
 ## Code freeze
 
-The Dec 3, 2026 freeze checklist is `docs/FINAL_CHECKLIST.md`. After `main` is frozen, tag that commit `final` and push the tag. The PDF report and the real AI-log examples are filled in by the founders.
+The Dec 3, 2026 freeze checklist is `docs/FINAL_CHECKLIST.md`. The `final` tag marks the submission. `docs/AI_LOG.md` holds the AI log examples.
